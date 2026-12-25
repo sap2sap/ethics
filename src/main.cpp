@@ -1,3 +1,4 @@
+#include "version.hpp"
 #include "wm/util/log.hpp"
 
 #include <cstdio>
@@ -5,8 +6,6 @@
 #include <string>
 
 namespace {
-
-constexpr const char* kVersion = "0.1.0-dev";
 
 void print_usage(std::FILE* out, const char* argv0) {
     std::fprintf(out,
@@ -38,7 +37,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
         if (std::strcmp(arg, "--version") == 0) {
-            std::printf("ethics %s\n", kVersion);
+            std::printf("ethics %s\n", wm::kVersion);
             return 0;
         }
         if (std::strcmp(arg, "--help") == 0) {

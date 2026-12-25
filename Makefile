@@ -108,6 +108,8 @@ BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
 .PHONY: all clean test
 all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET)
 
+$(OBJECTS): $(MODULES_H)
+
 $(BUILD_DIR):
 	$(Q)mkdir -p $@
 
