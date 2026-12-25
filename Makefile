@@ -21,6 +21,12 @@ MODULES_H := config/modules.h
 MODULES_DEFAULT_H := config/modules.default.h
 MODULES_MK := build/generated/modules.mk
 
+VERSION ?= 0.1.0-dev
+REPO_URL ?= https://github.com/sap2sap/ethics
+ISSUES_URL ?= https://github.com/sap2sap/ethics/issues
+BUG_REPORT_URL ?= https://github.com/sap2sap/ethics/issues/new
+VERSION_H := $(BUILD_DIR)/generated/version.hpp
+
 -include $(MODULES_MK)
 
 MODULE_NAMES := MOD_LAYOUT_BSP MOD_LAYOUT_CANVAS MOD_LAYOUT_MONOCLE MOD_ANIMATIONS \
@@ -37,7 +43,7 @@ PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
 
 WARN_FLAGS := -Wall -Wextra -Wpedantic
 DEP_FLAGS := -MMD -MP
-CPPFLAGS := -Iinclude $(PKG_CFLAGS)
+CPPFLAGS := -Iinclude -I$(BUILD_DIR)/generated $(PKG_CFLAGS)
 CFLAGS := -std=c11 $(WARN_FLAGS) $(DEP_FLAGS) -DWLR_USE_UNSTABLE $(MOD_DEFINES) $(SAN_FLAGS)
 CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(MOD_DEFINES) $(SAN_FLAGS)
 LDFLAGS := $(SAN_FLAGS)
@@ -100,7 +106,7 @@ DEPS = $(OBJECTS:.o=.d)
 BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
 
 .PHONY: all clean test
-all: $(BUILD_DIR) $(MODULES_MK) $(OBJECTS) $(BIN_TARGET)
+all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET)
 
 $(BUILD_DIR):
 	$(Q)mkdir -p $@
@@ -112,11 +118,17 @@ $(MODULES_MK): $(MODULES_H) scripts/gen_modules_mk.py
 	$(Q)mkdir -p $(@D)
 	python3 scripts/gen_modules_mk.py $(MODULES_H) $@
 
+$(VERSION_H): scripts/gen_version.py Makefile
+	$(Q)mkdir -p $(@D)
+	ETHICS_VERSION='$(VERSION)' ETHICS_REPO_URL='$(REPO_URL)' \
+	ETHICS_ISSUES_URL='$(ISSUES_URL)' ETHICS_BUG_REPORT_URL='$(BUG_REPORT_URL)' \
+	python3 scripts/gen_version.py $@
+
 $(OBJ_DIR)/%.c.o: %.c
 	$(Q)mkdir -p $(@D)
 	$(Q)$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/%.cpp.o: %.cpp
+$(OBJ_DIR)/%.cpp.o: %.cpp $(VERSION_H)
 	$(Q)mkdir -p $(@D)
 	$(Q)$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
