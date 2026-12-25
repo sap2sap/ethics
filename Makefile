@@ -43,7 +43,7 @@ CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(MOD_DEFINES) $(SAN_FLAGS)
 LDFLAGS := $(SAN_FLAGS)
 LDLIBS := $(PKG_LIBS)
 
-CORE_CPP_SOURCES ?=
+CORE_CPP_SOURCES ?= src/util/log.cpp
 INPUT_CPP_SOURCES ?=
 RENDER_BASE_CPP_SOURCES ?=
 WLR_BRIDGE_BASE_C_SOURCES ?=
@@ -97,8 +97,10 @@ BIN := $(BUILD_DIR)/ethics
 OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(CPP_SOURCES)))
 DEPS = $(OBJECTS:.o=.d)
 
+BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
+
 .PHONY: all clean test
-all: $(BUILD_DIR) $(MODULES_MK) $(if $(strip $(OBJECTS)),$(BIN),)
+all: $(BUILD_DIR) $(MODULES_MK) $(OBJECTS) $(BIN_TARGET)
 
 $(BUILD_DIR):
 	$(Q)mkdir -p $@
@@ -118,7 +120,7 @@ $(OBJ_DIR)/%.cpp.o: %.cpp
 	$(Q)mkdir -p $(@D)
 	$(Q)$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-ifneq ($(strip $(OBJECTS)),)
+ifneq ($(BIN_TARGET),)
 $(BIN): $(OBJECTS)
 	$(Q)mkdir -p $(@D)
 	$(Q)$(CXX) $(LDFLAGS) $(OBJECTS) -o $@ $(LDLIBS)
