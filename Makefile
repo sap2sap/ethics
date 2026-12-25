@@ -36,8 +36,16 @@ CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(SAN_FLAGS)
 LDFLAGS := $(SAN_FLAGS)
 LDLIBS := $(PKG_LIBS)
 
-.PHONY: all clean
-all: $(BUILD_DIR) $(MODULES_MK)
+C_SOURCES ?=
+CPP_SOURCES ?=
+
+OBJ_DIR := $(BUILD_DIR)/obj
+BIN := $(BUILD_DIR)/ethics
+OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(CPP_SOURCES)))
+DEPS = $(OBJECTS:.o=.d)
+
+.PHONY: all clean test
+all: $(BUILD_DIR) $(MODULES_MK) $(if $(strip $(OBJECTS)),$(BIN),)
 
 $(BUILD_DIR):
 	$(Q)mkdir -p $@
@@ -48,6 +56,24 @@ $(MODULES_H): | $(MODULES_DEFAULT_H)
 $(MODULES_MK): $(MODULES_H) scripts/gen_modules_mk.py
 	$(Q)mkdir -p $(@D)
 	python3 scripts/gen_modules_mk.py $(MODULES_H) $@
+
+$(OBJ_DIR)/%.c.o: %.c
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/%.cpp.o: %.cpp
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+ifneq ($(strip $(OBJECTS)),)
+$(BIN): $(OBJECTS)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CXX) $(LDFLAGS) $(OBJECTS) -o $@ $(LDLIBS)
+endif
+
+-include $(DEPS)
+
+test: all
 
 clean:
 	$(Q)rm -rf $(BUILD_DIR)
