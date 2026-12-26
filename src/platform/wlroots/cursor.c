@@ -6,14 +6,17 @@
 
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 
 #include "wm/util/log_c.h"
 
 #define WM_BRIDGE_CURSOR_SIZE 24u
 #define WM_BRIDGE_CURSOR_DEFAULT_SCALE 1.0f
+#define WM_BRIDGE_CURSOR_SHAPE_VERSION 1u
 
 static void wm_bridge_cursor_load_scale(WlrBridge *bridge, float scale) {
 	if (bridge == NULL || bridge->xcursor_manager == NULL) {
@@ -153,6 +156,31 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_cursor_frame) {
 	wm_bridge_cursor_queue_flush(bridge);
 }
 
+WM_LISTENER_CALLBACK(wm_bridge_handle_cursor_shape_set_shape) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener,
+		cursor_shape_set_shape);
+	struct wlr_cursor_shape_manager_v1_request_set_shape_event *event =
+		data;
+	if (bridge == NULL || bridge->cursor == NULL ||
+			bridge->xcursor_manager == NULL || event == NULL) {
+		return;
+	}
+	if (event->device_type !=
+			WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER) {
+		return;
+	}
+	if (bridge->seat == NULL ||
+			bridge->seat->pointer_state.focused_client !=
+			event->seat_client) {
+		return;
+	}
+	const char *name = wlr_cursor_shape_v1_name(event->shape);
+	if (name == NULL) {
+		return;
+	}
+	wlr_cursor_set_xcursor(bridge->cursor, bridge->xcursor_manager, name);
+}
+
 WM_LISTENER_CALLBACK(wm_bridge_handle_layout_add) {
 	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, cursor_layout_add);
 	struct wlr_output_layout_output *layout_output = data;
@@ -165,9 +193,10 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_layout_add) {
 }
 
 bool wm_bridge_cursor_init(WlrBridge *bridge) {
-	if (bridge == NULL || bridge->output_layout == NULL) {
+	if (bridge == NULL || bridge->display == NULL ||
+			bridge->output_layout == NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "cursor",
-			"cursor init requires bridge and output layout");
+			"cursor init requires bridge, display and output layout");
 		return false;
 	}
 	if (bridge->cursor != NULL || bridge->xcursor_manager != NULL) {
@@ -188,8 +217,19 @@ bool wm_bridge_cursor_init(WlrBridge *bridge) {
 		wlr_cursor_destroy(cursor);
 		return false;
 	}
+	struct wlr_cursor_shape_manager_v1 *shape_manager =
+		wlr_cursor_shape_manager_v1_create(bridge->display,
+			WM_BRIDGE_CURSOR_SHAPE_VERSION);
+	if (shape_manager == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "cursor",
+			"failed to create cursor shape manager");
+		wlr_xcursor_manager_destroy(manager);
+		wlr_cursor_destroy(cursor);
+		return false;
+	}
 	bridge->cursor = cursor;
 	bridge->xcursor_manager = manager;
+	bridge->cursor_shape_manager = shape_manager;
 	wlr_cursor_attach_output_layout(cursor, bridge->output_layout);
 	wm_bridge_cursor_load_scale(bridge, WM_BRIDGE_CURSOR_DEFAULT_SCALE);
 	struct wlr_output_layout_output *layout_output = NULL;
@@ -199,6 +239,9 @@ bool wm_bridge_cursor_init(WlrBridge *bridge) {
 				layout_output->output->scale);
 		}
 	}
+	WM_LISTENER_ATTACH(&bridge->cursor_shape_set_shape,
+		&shape_manager->events.request_set_shape,
+		wm_bridge_handle_cursor_shape_set_shape);
 	WM_LISTENER_ATTACH(&bridge->cursor_layout_add,
 		&bridge->output_layout->events.add,
 		wm_bridge_handle_layout_add);
@@ -223,6 +266,9 @@ void wm_bridge_cursor_finish(WlrBridge *bridge) {
 	if (bridge == NULL) {
 		return;
 	}
+	if (bridge->cursor_shape_set_shape.link.next != NULL) {
+		WM_LISTENER_DETACH(&bridge->cursor_shape_set_shape);
+	}
 	if (bridge->cursor_layout_add.link.next != NULL) {
 		WM_LISTENER_DETACH(&bridge->cursor_layout_add);
 	}
@@ -242,6 +288,7 @@ void wm_bridge_cursor_finish(WlrBridge *bridge) {
 		WM_LISTENER_DETACH(&bridge->cursor_frame);
 	}
 	bridge->pointer_queue_count = 0;
+	bridge->cursor_shape_manager = NULL;
 	if (bridge->xcursor_manager != NULL) {
 		wlr_xcursor_manager_destroy(bridge->xcursor_manager);
 		bridge->xcursor_manager = NULL;
@@ -250,4 +297,11 @@ void wm_bridge_cursor_finish(WlrBridge *bridge) {
 		wlr_cursor_destroy(bridge->cursor);
 		bridge->cursor = NULL;
 	}
+}
+
+bool wlr_bridge_cursor_warp(WlrBridge *bridge, double x, double y) {
+	if (bridge == NULL || bridge->cursor == NULL) {
+		return false;
+	}
+	return wlr_cursor_warp(bridge->cursor, NULL, x, y);
 }

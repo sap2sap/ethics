@@ -48,6 +48,7 @@ struct xkb_keymap;
 struct wlr_keyboard;
 struct wlr_cursor;
 struct wlr_xcursor_manager;
+struct wlr_cursor_shape_manager_v1;
 
 typedef struct WmIdTable {
 	void **values;
@@ -99,8 +100,11 @@ struct WlrBridge {
 	struct wlr_subcompositor *subcompositor;
 	struct wlr_data_device_manager *data_device_manager;
 	struct wlr_seat *seat;
+	struct wl_listener seat_request_set_cursor;
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *xcursor_manager;
+	struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
+	struct wl_listener cursor_shape_set_shape;
 	struct wl_listener cursor_layout_add;
 	struct wl_listener cursor_motion;
 	struct wl_listener cursor_motion_absolute;

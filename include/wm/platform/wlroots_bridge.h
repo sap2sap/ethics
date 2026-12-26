@@ -71,6 +71,7 @@ bool wlr_bridge_seat_pointer_motion(WlrBridge *bridge, uint64_t surface_id, uint
 bool wlr_bridge_seat_pointer_button(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, uint32_t button, bool pressed);
 bool wlr_bridge_seat_pointer_axis(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, uint32_t axis, double value);
 bool wlr_bridge_seat_keyboard_enter(WlrBridge *bridge, uint64_t surface_id);
+bool wlr_bridge_cursor_warp(WlrBridge *bridge, double x, double y);
 int wlr_bridge_run(WlrBridge*);
 void wlr_bridge_terminate(WlrBridge*);
 void wlr_bridge_destroy(WlrBridge*);

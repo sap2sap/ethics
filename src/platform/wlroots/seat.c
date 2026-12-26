@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_seat.h>
@@ -154,6 +155,22 @@ static void wm_bridge_seat_detach_keyboard_listeners(
 	WM_LISTENER_DETACH(&entry->key);
 	WM_LISTENER_DETACH(&entry->modifiers);
 	entry->keyboard_listeners_attached = false;
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_seat_request_set_cursor) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener,
+		seat_request_set_cursor);
+	struct wlr_seat_pointer_request_set_cursor_event *event = data;
+	if (bridge == NULL || bridge->seat == NULL ||
+			bridge->cursor == NULL || event == NULL) {
+		return;
+	}
+	if (bridge->seat->pointer_state.focused_client !=
+			event->seat_client) {
+		return;
+	}
+	wlr_cursor_set_surface(bridge->cursor, event->surface,
+		event->hotspot_x, event->hotspot_y);
 }
 
 WM_LISTENER_CALLBACK(wm_bridge_handle_keyboard_key) {
@@ -322,6 +339,9 @@ bool wm_bridge_seat_init(WlrBridge *bridge) {
 	bridge->xkb_context = xkb_context;
 	bridge->xkb_keymap = xkb_keymap;
 	bridge->seat = seat;
+	WM_LISTENER_ATTACH(&bridge->seat_request_set_cursor,
+		&seat->events.request_set_cursor,
+		wm_bridge_handle_seat_request_set_cursor);
 	wm_bridge_seat_update_capabilities(bridge);
 	return true;
 }
@@ -343,6 +363,9 @@ void wm_bridge_seat_finish(WlrBridge *bridge) {
 			free(entry);
 		}
 		wl_list_init(&bridge->seat_devices);
+		if (bridge->seat_request_set_cursor.link.next != NULL) {
+			WM_LISTENER_DETACH(&bridge->seat_request_set_cursor);
+		}
 		wlr_seat_destroy(bridge->seat);
 		bridge->seat = NULL;
 	}
