@@ -52,6 +52,13 @@ XDG_OUTPUT_CODE := $(BUILD_DIR)/generated/xdg-output-protocol.c
 XDG_SHELL_XML := $(WAYLAND_PROTOCOLS_DIR)/stable/xdg-shell/xdg-shell.xml
 XDG_SHELL_SERVER_HEADER := $(BUILD_DIR)/generated/protocols/xdg-shell-server-protocol.h
 XDG_SHELL_CODE := $(BUILD_DIR)/generated/protocols/xdg-shell-protocol.c
+WLR_PREFIX := $(shell $(PKG_CONFIG) --variable=prefix wlroots-0.20)
+WLR_PROTOCOLS_DIR ?= $(or $(shell $(PKG_CONFIG) --variable=pkgdatadir wlr-protocols 2>/dev/null),$(WLR_PREFIX)/share/wlr-protocols)
+WLR_LAYER_SHELL_XML := $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
+WLR_LAYER_SHELL_SERVER_HEADER := $(BUILD_DIR)/generated/protocols/wlr-layer-shell-unstable-v1-server-protocol.h
+WLR_LAYER_SHELL_CODE := $(BUILD_DIR)/generated/protocols/wlr-layer-shell-unstable-v1-protocol.c
+PROTOCOL_TARGETS := $(XDG_SHELL_SERVER_HEADER) $(XDG_SHELL_CODE) \
+	$(WLR_LAYER_SHELL_SERVER_HEADER) $(WLR_LAYER_SHELL_CODE)
 
 TOML_CPPFLAGS := -isystem third_party
 TOML_LIBS :=
@@ -151,7 +158,7 @@ PROBE_OUTPUTS_TARGET = $(if $(wildcard $(TEST_PROBE_OUTPUTS_SOURCE)),$(TEST_PROB
 FAKE_HOST_TARGET = $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_BIN),)
 
 .PHONY: all clean test
-all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET) $(PROBE_TARGET) $(PROBE_OUTPUTS_TARGET) $(FAKE_HOST_TARGET)
+all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(PROTOCOL_TARGETS) $(OBJECTS) $(BIN_TARGET) $(PROBE_TARGET) $(PROBE_OUTPUTS_TARGET) $(FAKE_HOST_TARGET)
 
 $(OBJECTS) $(TEST_OBJECTS): $(MODULES_H)
 
@@ -176,6 +183,14 @@ $(XDG_SHELL_SERVER_HEADER): $(XDG_SHELL_XML)
 	$(Q)$(WAYLAND_SCANNER) server-header $< $@
 
 $(XDG_SHELL_CODE): $(XDG_SHELL_XML)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(WAYLAND_SCANNER) private-code $< $@
+
+$(WLR_LAYER_SHELL_SERVER_HEADER): $(WLR_LAYER_SHELL_XML)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(WAYLAND_SCANNER) server-header $< $@
+
+$(WLR_LAYER_SHELL_CODE): $(WLR_LAYER_SHELL_XML)
 	$(Q)mkdir -p $(@D)
 	$(Q)$(WAYLAND_SCANNER) private-code $< $@
 
