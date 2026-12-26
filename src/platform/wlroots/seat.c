@@ -3,7 +3,6 @@
 #include <stdlib.h>
 
 #include <wayland-server-core.h>
-#include <wlr/backend.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_seat.h>
 
@@ -35,9 +34,8 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_seat_device_destroy) {
 	}
 }
 
-WM_LISTENER_CALLBACK(wm_bridge_handle_seat_new_input) {
-	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, seat_new_input);
-	struct wlr_input_device *device = data;
+void wm_bridge_seat_attach_device(WlrBridge *bridge,
+		struct wlr_input_device *device) {
 	if (bridge == NULL || device == NULL || bridge->seat == NULL) {
 		return;
 	}
@@ -73,9 +71,6 @@ bool wm_bridge_seat_init(WlrBridge *bridge) {
 		return false;
 	}
 	bridge->seat = seat;
-	WM_LISTENER_ATTACH(&bridge->seat_new_input,
-		&bridge->backend->events.new_input,
-		wm_bridge_handle_seat_new_input);
 	wm_bridge_seat_update_capabilities(bridge);
 	return true;
 }
@@ -85,7 +80,6 @@ void wm_bridge_seat_finish(WlrBridge *bridge) {
 		return;
 	}
 	if (bridge->seat != NULL) {
-		WM_LISTENER_DETACH(&bridge->seat_new_input);
 		WmBridgeSeatDevice *entry = NULL;
 		WmBridgeSeatDevice *tmp = NULL;
 		wl_list_for_each_safe(entry, tmp, &bridge->seat_devices, link) {

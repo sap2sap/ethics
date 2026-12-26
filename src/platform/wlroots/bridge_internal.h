@@ -85,7 +85,6 @@ struct WlrBridge {
 	struct wlr_seat *seat;
 	struct wl_listener new_output;
 	struct wl_listener new_input;
-	struct wl_listener seat_new_input;
 	struct wl_list seat_devices;
 	struct wl_list outputs;
 	WmIdTable output_ids;
@@ -110,8 +109,13 @@ void wm_bridge_renderer_finish(WlrBridge *bridge);
 bool wm_bridge_core_init(WlrBridge *bridge);
 void wm_bridge_core_finish(WlrBridge *bridge);
 
+bool wm_bridge_input_init(WlrBridge *bridge);
+void wm_bridge_input_finish(WlrBridge *bridge);
+
 bool wm_bridge_seat_init(WlrBridge *bridge);
 void wm_bridge_seat_finish(WlrBridge *bridge);
+void wm_bridge_seat_attach_device(WlrBridge *bridge,
+	struct wlr_input_device *device);
 void wm_bridge_seat_update_capabilities(WlrBridge *bridge);
 
 void wm_id_table_init(WmIdTable *table);
