@@ -11,8 +11,8 @@
 namespace wm {
 
 struct BannerInfo {
-    std::string gpu;
-    std::string gl_version;
+    std::string gpu = "unknown";
+    std::string gl_version = "unknown";
     std::string version = kVersion;
     std::string os = os_pretty_name();
     long pid = static_cast<long>(::getpid());
@@ -22,5 +22,6 @@ struct BannerInfo {
 };
 
 void print_banner_head(const std::string& config_path, const std::vector<ConfigError>& errors);
+void print_banner_info();
 
 } // namespace wm
