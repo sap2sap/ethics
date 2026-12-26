@@ -7,6 +7,28 @@
 
 #include <wayland-server-core.h>
 
+#define WM_LISTENER_CALLBACK(name) \
+	static void name(struct wl_listener *listener, void *data)
+
+#define WM_LISTENER_CONTAINER(listener_ptr, member) \
+	((WlrBridge *)((char *)(listener_ptr) - offsetof(WlrBridge, member)))
+
+#define WM_LISTENER_ATTACH(listener_ptr, signal_ptr, callback_fn) \
+	do { \
+		wl_list_init(&(listener_ptr)->link); \
+		(listener_ptr)->notify = (callback_fn); \
+		wl_signal_add((signal_ptr), (listener_ptr)); \
+	} while (0)
+
+#define WM_LISTENER_DETACH(listener_ptr) \
+	do { \
+		wl_list_remove(&(listener_ptr)->link); \
+		wl_list_init(&(listener_ptr)->link); \
+		(listener_ptr)->notify = NULL; \
+	} while (0)
+
+#define WM_BRIDGE_POD_MAX_SIZE 256u
+
 struct wlr_backend;
 struct wlr_renderer;
 struct wlr_session;
@@ -56,3 +78,9 @@ void wm_id_table_destroy(WmIdTable *table);
 bool wm_id_table_alloc(WmIdTable *table, void *value, uint64_t *out_id);
 bool wm_id_table_free(WmIdTable *table, uint64_t id);
 bool wm_id_table_validate(const WmIdTable *table, uint64_t id, void **out_value);
+
+void wm_bridge_emit_pod(WlrBridge *bridge, WmEventType type, uint64_t id,
+	const void *payload, size_t payload_size);
+
+#define WM_BRIDGE_EMIT_POD(bridge, type, id, pod_lvalue) \
+	wm_bridge_emit_pod((bridge), (type), (id), &(pod_lvalue), sizeof(pod_lvalue))

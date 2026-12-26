@@ -27,9 +27,8 @@ static const char *wm_bridge_input_type_name(enum wlr_input_device_type type) {
 	}
 }
 
-static void wm_bridge_handle_new_output(struct wl_listener *listener,
-		void *data) {
-	WlrBridge *bridge = wl_container_of(listener, bridge, new_output);
+WM_LISTENER_CALLBACK(wm_bridge_handle_new_output) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_output);
 	struct wlr_output *output = data;
 	if (bridge == NULL || output == NULL) {
 		return;
@@ -38,9 +37,8 @@ static void wm_bridge_handle_new_output(struct wl_listener *listener,
 	wm_log_c(WM_LOG_C_DEBUG, "backend", "new output: %s", name);
 }
 
-static void wm_bridge_handle_new_input(struct wl_listener *listener,
-		void *data) {
-	WlrBridge *bridge = wl_container_of(listener, bridge, new_input);
+WM_LISTENER_CALLBACK(wm_bridge_handle_new_input) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_input);
 	struct wlr_input_device *device = data;
 	if (bridge == NULL || device == NULL) {
 		return;
@@ -68,12 +66,10 @@ bool wm_bridge_backend_init(WlrBridge *bridge) {
 
 	bridge->backend = backend;
 	bridge->session = session;
-	wl_list_init(&bridge->new_output.link);
-	wl_list_init(&bridge->new_input.link);
-	bridge->new_output.notify = wm_bridge_handle_new_output;
-	bridge->new_input.notify = wm_bridge_handle_new_input;
-	wl_signal_add(&backend->events.new_output, &bridge->new_output);
-	wl_signal_add(&backend->events.new_input, &bridge->new_input);
+	WM_LISTENER_ATTACH(&bridge->new_output, &backend->events.new_output,
+		wm_bridge_handle_new_output);
+	WM_LISTENER_ATTACH(&bridge->new_input, &backend->events.new_input,
+		wm_bridge_handle_new_input);
 
 	wm_log_c(WM_LOG_C_DEBUG, "backend", "backend autocreated%s",
 		session != NULL ? " with session" : " without session");
@@ -85,8 +81,8 @@ void wm_bridge_backend_finish(WlrBridge *bridge) {
 		return;
 	}
 	if (bridge->backend != NULL) {
-		wl_list_remove(&bridge->new_output.link);
-		wl_list_remove(&bridge->new_input.link);
+		WM_LISTENER_DETACH(&bridge->new_output);
+		WM_LISTENER_DETACH(&bridge->new_input);
 		wlr_backend_destroy(bridge->backend);
 		bridge->backend = NULL;
 	}
@@ -94,8 +90,4 @@ void wm_bridge_backend_finish(WlrBridge *bridge) {
 		wlr_session_destroy(bridge->session);
 		bridge->session = NULL;
 	}
-	wl_list_init(&bridge->new_output.link);
-	wl_list_init(&bridge->new_input.link);
-	bridge->new_output.notify = NULL;
-	bridge->new_input.notify = NULL;
 }

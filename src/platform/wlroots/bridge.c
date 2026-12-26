@@ -65,6 +65,37 @@ struct wl_display *wm_bridge_display(WlrBridge *bridge) {
 	return bridge != NULL ? bridge->display : NULL;
 }
 
+_Static_assert(sizeof(WmOutputEvent) <= WM_BRIDGE_POD_MAX_SIZE,
+	"WmOutputEvent exceeds WM_BRIDGE_POD_MAX_SIZE");
+_Static_assert(sizeof(WmSurfaceEvent) <= WM_BRIDGE_POD_MAX_SIZE,
+	"WmSurfaceEvent exceeds WM_BRIDGE_POD_MAX_SIZE");
+_Static_assert(sizeof(WmKeyEvent) <= WM_BRIDGE_POD_MAX_SIZE,
+	"WmKeyEvent exceeds WM_BRIDGE_POD_MAX_SIZE");
+_Static_assert(sizeof(WmModifiersEvent) <= WM_BRIDGE_POD_MAX_SIZE,
+	"WmModifiersEvent exceeds WM_BRIDGE_POD_MAX_SIZE");
+_Static_assert(sizeof(WmPointerMotionEvent) <= WM_BRIDGE_POD_MAX_SIZE,
+	"WmPointerMotionEvent exceeds WM_BRIDGE_POD_MAX_SIZE");
+_Static_assert(sizeof(WmPointerButtonEvent) <= WM_BRIDGE_POD_MAX_SIZE,
+	"WmPointerButtonEvent exceeds WM_BRIDGE_POD_MAX_SIZE");
+_Static_assert(sizeof(WmPointerAxisEvent) <= WM_BRIDGE_POD_MAX_SIZE,
+	"WmPointerAxisEvent exceeds WM_BRIDGE_POD_MAX_SIZE");
+
+void wm_bridge_emit_pod(WlrBridge *bridge, WmEventType type, uint64_t id,
+		const void *payload, size_t payload_size) {
+	if (bridge == NULL || bridge->event_fn == NULL || payload == NULL) {
+		return;
+	}
+	if (payload_size == 0 || payload_size > WM_BRIDGE_POD_MAX_SIZE) {
+		return;
+	}
+	union {
+		max_align_t alignment;
+		unsigned char bytes[WM_BRIDGE_POD_MAX_SIZE];
+	} copy;
+	memcpy(copy.bytes, payload, payload_size);
+	bridge->event_fn(bridge->userdata, (uint32_t)type, id, copy.bytes);
+}
+
 WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 	wm_bridge_install_log();
 	WlrBridge *bridge = calloc(1, sizeof(*bridge));
