@@ -1,5 +1,6 @@
 #include "wm/config/validate.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -319,6 +320,66 @@ void validate_modules(const toml::table& root, const Config& cfg,
                   errors);
     check_feature(root, "render", "blur", cfg.render.blur, Feature::Blur, "MOD_BLUR", errors);
     check_feature(root, "ipc", "enabled", cfg.ipc.enabled, Feature::Ipc, "MOD_IPC", errors);
+}
+
+namespace {
+
+bool is_known_section(std::string_view name) {
+    return name == "layout" || name == "camera" || name == "animation" || name == "render" ||
+           name == "ipc";
+}
+
+bool is_known_key(std::string_view section, std::string_view key) {
+    if (section == "layout") {
+        return key == "default";
+    }
+    if (section == "camera") {
+        return key == "zoom_min" || key == "zoom_max" || key == "zoom_step" ||
+               key == "zoom_anchor";
+    }
+    if (section == "animation") {
+        return key == "enabled" || key == "duration_ms";
+    }
+    if (section == "render") {
+        return key == "rounding" || key == "shadows" || key == "gradient_border" || key == "blur";
+    }
+    if (section == "ipc") {
+        return key == "enabled";
+    }
+    return false;
+}
+
+void push_warning(const toml::node& node, std::string key, std::vector<ConfigError>& warnings) {
+    ConfigError warning;
+    const toml::source_position pos = node.source().begin;
+    warning.line = pos.line > 0 ? static_cast<int>(pos.line) : 1;
+    warning.column = pos.column > 0 ? static_cast<int>(pos.column) : 1;
+    warning.key = std::move(key);
+    warning.message = "unknown key";
+    warnings.push_back(std::move(warning));
+}
+
+} // namespace
+
+void collect_unknown_keys(const toml::table& root, std::vector<ConfigError>& warnings) {
+    for (const auto& [key, node] : root) {
+        const std::string_view name = key.str();
+        if (!is_known_section(name)) {
+            push_warning(node, std::string(name), warnings);
+            continue;
+        }
+        if (!node.is_table()) {
+            continue;
+        }
+        const toml::table* section = node.as_table();
+        for (const auto& [field, field_node] : *section) {
+            const std::string_view field_name = field.str();
+            if (is_known_key(name, field_name)) {
+                continue;
+            }
+            push_warning(field_node, std::string(name) + "." + std::string(field_name), warnings);
+        }
+    }
 }
 
 } // namespace wm

@@ -16,4 +16,6 @@ void validate_ipc(const toml::table& root, Config& out, std::vector<ConfigError>
 void validate_modules(const toml::table& root, const Config& cfg,
                       std::vector<ConfigError>& errors);
 
+void collect_unknown_keys(const toml::table& root, std::vector<ConfigError>& warnings);
+
 } // namespace wm
