@@ -33,6 +33,20 @@ typedef enum {
     WM_EVENT_POINTER_BUTTON,
     WM_EVENT_POINTER_AXIS
 } WmEventType;
+typedef struct {
+    WmOutputId id;
+    char name[64];
+    int32_t x, y;
+    uint32_t width, height;
+    int32_t scale;
+    uint32_t transform;
+} WmOutputEvent;
+typedef struct { uint64_t surface_id; uint64_t parent_id; } WmSurfaceEvent;
+typedef struct { uint32_t time_msec; uint32_t keycode; uint32_t keysym; uint32_t modifiers; bool pressed; } WmKeyEvent;
+typedef struct { uint32_t time_msec; uint32_t modifiers; } WmModifiersEvent;
+typedef struct { uint32_t time_msec; double x, y; double dx, dy; } WmPointerMotionEvent;
+typedef struct { uint32_t time_msec; uint32_t button; bool pressed; double x, y; } WmPointerButtonEvent;
+typedef struct { uint32_t time_msec; uint32_t axis; double value; double x, y; } WmPointerAxisEvent;
 WlrBridge *wlr_bridge_create(WmEventFn, void*);
 bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
