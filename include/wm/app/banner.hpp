@@ -1,10 +1,12 @@
 #pragma once
 
 #include "version.hpp"
+#include "wm/config/config.hpp"
 #include "wm/util/os_release.hpp"
 
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 namespace wm {
 
@@ -18,5 +20,7 @@ struct BannerInfo {
     std::string bug_report_url = kBugReportUrl;
     std::string repo_url = kRepoUrl;
 };
+
+void print_banner_head(const std::string& config_path, const std::vector<ConfigError>& errors);
 
 } // namespace wm
