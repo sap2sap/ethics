@@ -50,6 +50,7 @@ struct wlr_keyboard;
 struct wlr_surface;
 struct wlr_xdg_shell;
 struct wlr_xdg_toplevel;
+struct wlr_xdg_popup;
 struct wlr_cursor;
 struct wlr_xcursor_manager;
 struct wlr_cursor_shape_manager_v1;
@@ -100,6 +101,22 @@ typedef struct WmBridgeToplevel {
 	struct wl_listener set_title;
 	struct wl_listener set_app_id;
 } WmBridgeToplevel;
+
+typedef struct WmBridgePopup {
+	struct wl_list link;
+	WlrBridge *bridge;
+	struct wlr_xdg_popup *popup;
+	struct wlr_surface *surface;
+	uint64_t surface_id;
+	uint64_t parent_id;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	bool has_pending_unconstrain;
+	int32_t pending_box_x;
+	int32_t pending_box_y;
+	int32_t pending_box_width;
+	int32_t pending_box_height;
+} WmBridgePopup;
 
 typedef struct WmBridgeOutput {
 	struct wl_list link;
@@ -159,6 +176,8 @@ struct WlrBridge {
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_toplevel;
 	struct wl_list toplevels;
+	struct wl_listener new_popup;
+	struct wl_list popups;
 	struct wl_event_source *key_repeat_timer;
 	struct wlr_keyboard *key_repeat_keyboard;
 	uint32_t key_repeat_keycode;
@@ -202,6 +221,8 @@ bool wm_bridge_xdg_shell_init(WlrBridge *bridge);
 void wm_bridge_xdg_shell_finish(WlrBridge *bridge);
 struct wlr_xdg_toplevel *wm_bridge_toplevel_from_id(WlrBridge *bridge,
 	uint64_t toplevel_id);
+struct wlr_xdg_popup *wm_bridge_xdg_popup_from_id(WlrBridge *bridge,
+	uint64_t popup_id);
 
 bool wm_bridge_cursor_init(WlrBridge *bridge);
 void wm_bridge_cursor_finish(WlrBridge *bridge);

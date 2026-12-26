@@ -256,6 +256,19 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
               static_cast<unsigned long long>(event->toplevel_id), event->app_id);
         break;
     }
+    case WM_EVENT_XDG_POPUP_NEW: {
+        const auto* event = static_cast<const WmXdgPopupEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "xdg_popup_new id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "xdg_popup_new id=%llu surface=%llu parent=%llu",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->surface_id),
+              static_cast<unsigned long long>(event->parent_id));
+        break;
+    }
     default:
         LOG_D("event", "unknown type=%u id=%llu", type,
               static_cast<unsigned long long>(id));

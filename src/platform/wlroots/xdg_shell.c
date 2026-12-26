@@ -52,6 +52,45 @@ static void wm_bridge_toplevel_free(WmBridgeToplevel *entry) {
 	free(entry);
 }
 
+static void wm_bridge_popup_free(WmBridgePopup *entry) {
+	if (entry == NULL) {
+		return;
+	}
+	if (entry->commit.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->commit);
+	}
+	if (entry->destroy.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->destroy);
+	}
+	wl_list_remove(&entry->link);
+	wl_list_init(&entry->link);
+	free(entry);
+}
+
+static WmBridgePopup *wm_bridge_popup_entry(WlrBridge *bridge,
+		uint64_t surface_id) {
+	if (bridge == NULL || surface_id == 0 ||
+			bridge->popups.next == NULL || bridge->popups.prev == NULL) {
+		return NULL;
+	}
+	WmBridgePopup *entry = NULL;
+	wl_list_for_each(entry, &bridge->popups, link) {
+		if (entry->surface_id != surface_id) {
+			continue;
+		}
+		struct wlr_xdg_popup *popup = entry->popup;
+		if (popup == NULL || popup->base == NULL ||
+				popup->base->surface == NULL ||
+				popup->base->role != WLR_XDG_SURFACE_ROLE_POPUP ||
+				popup->base->role_resource == NULL ||
+				popup->base->popup != popup) {
+			return NULL;
+		}
+		return entry;
+	}
+	return NULL;
+}
+
 static void wm_bridge_copy_text(char *dest, size_t capacity,
 		const char *source) {
 	if (capacity == 0) {
@@ -279,6 +318,78 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_toplevel) {
 		wm_bridge_handle_toplevel_set_app_id);
 }
 
+WM_LISTENER_CALLBACK(wm_bridge_handle_popup_commit) {
+	(void)data;
+	WmBridgePopup *entry = (WmBridgePopup *)((char *)listener -
+		offsetof(WmBridgePopup, commit));
+	if (entry == NULL || entry->bridge == NULL || entry->popup == NULL ||
+			entry->popup->base == NULL) {
+		return;
+	}
+	struct wlr_xdg_surface *base = entry->popup->base;
+	if (!base->initial_commit) {
+		return;
+	}
+	if (entry->has_pending_unconstrain) {
+		struct wlr_box box = {
+			.x = entry->pending_box_x,
+			.y = entry->pending_box_y,
+			.width = entry->pending_box_width,
+			.height = entry->pending_box_height,
+		};
+		entry->has_pending_unconstrain = false;
+		wlr_xdg_popup_unconstrain_from_box(entry->popup, &box);
+		return;
+	}
+	wlr_xdg_surface_schedule_configure(base);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_popup_destroy) {
+	(void)data;
+	WmBridgePopup *entry = (WmBridgePopup *)((char *)listener -
+		offsetof(WmBridgePopup, destroy));
+	if (entry == NULL) {
+		return;
+	}
+	wm_bridge_popup_free(entry);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_new_popup) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_popup);
+	struct wlr_xdg_popup *popup = data;
+	if (bridge == NULL || popup == NULL || popup->base == NULL ||
+			popup->base->surface == NULL) {
+		return;
+	}
+	struct wlr_surface *surface = popup->base->surface;
+	uint64_t surface_id = wm_bridge_surface_id_for(bridge, surface);
+	if (surface_id == 0) {
+		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
+			"new popup has no registered surface id");
+		return;
+	}
+	WmBridgePopup *entry = calloc(1, sizeof(*entry));
+	if (entry == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
+			"failed to allocate popup entry");
+		return;
+	}
+	entry->bridge = bridge;
+	entry->popup = popup;
+	entry->surface = surface;
+	entry->surface_id = surface_id;
+	entry->parent_id = wm_bridge_surface_id_for(bridge, popup->parent);
+	wl_list_insert(bridge->popups.prev, &entry->link);
+	WM_LISTENER_ATTACH(&entry->commit, &surface->events.commit,
+		wm_bridge_handle_popup_commit);
+	WM_LISTENER_ATTACH(&entry->destroy, &popup->events.destroy,
+		wm_bridge_handle_popup_destroy);
+	WmXdgPopupEvent event = {0};
+	event.surface_id = surface_id;
+	event.parent_id = entry->parent_id;
+	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_XDG_POPUP_NEW, surface_id, event);
+}
+
 bool wm_bridge_xdg_shell_init(WlrBridge *bridge) {
 	if (bridge == NULL || bridge->display == NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
@@ -286,11 +397,13 @@ bool wm_bridge_xdg_shell_init(WlrBridge *bridge) {
 		return false;
 	}
 	if (bridge->xdg_shell != NULL ||
-			bridge->new_toplevel.link.next != NULL) {
+			bridge->new_toplevel.link.next != NULL ||
+			bridge->new_popup.link.next != NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
 			"xdg shell init requires uninitialized shell fields");
 		return false;
 	}
+	wl_list_init(&bridge->popups);
 	struct wlr_xdg_shell *xdg_shell = wlr_xdg_shell_create(bridge->display,
 		WM_XDG_SHELL_VERSION);
 	if (xdg_shell == NULL) {
@@ -301,6 +414,8 @@ bool wm_bridge_xdg_shell_init(WlrBridge *bridge) {
 	bridge->xdg_shell = xdg_shell;
 	WM_LISTENER_ATTACH(&bridge->new_toplevel,
 		&xdg_shell->events.new_toplevel, wm_bridge_handle_new_toplevel);
+	WM_LISTENER_ATTACH(&bridge->new_popup,
+		&xdg_shell->events.new_popup, wm_bridge_handle_new_popup);
 	return true;
 }
 
@@ -311,12 +426,24 @@ void wm_bridge_xdg_shell_finish(WlrBridge *bridge) {
 	if (bridge->new_toplevel.link.next != NULL) {
 		WM_LISTENER_DETACH(&bridge->new_toplevel);
 	}
+	if (bridge->new_popup.link.next != NULL) {
+		WM_LISTENER_DETACH(&bridge->new_popup);
+	}
 	WmBridgeToplevel *entry = NULL;
 	WmBridgeToplevel *tmp = NULL;
 	wl_list_for_each_safe(entry, tmp, &bridge->toplevels, link) {
 		wm_bridge_toplevel_free(entry);
 	}
 	wl_list_init(&bridge->toplevels);
+	if (bridge->popups.next != NULL && bridge->popups.prev != NULL) {
+		WmBridgePopup *popup_entry = NULL;
+		WmBridgePopup *popup_tmp = NULL;
+		wl_list_for_each_safe(popup_entry, popup_tmp, &bridge->popups,
+				link) {
+			wm_bridge_popup_free(popup_entry);
+		}
+	}
+	wl_list_init(&bridge->popups);
 	bridge->xdg_shell = NULL;
 }
 
@@ -332,6 +459,39 @@ struct wlr_xdg_toplevel *wm_bridge_toplevel_from_id(WlrBridge *bridge,
 		}
 	}
 	return NULL;
+}
+
+struct wlr_xdg_popup *wm_bridge_xdg_popup_from_id(WlrBridge *bridge,
+		uint64_t popup_id) {
+	WmBridgePopup *entry = wm_bridge_popup_entry(bridge, popup_id);
+	return entry != NULL ? entry->popup : NULL;
+}
+
+bool wlr_bridge_xdg_popup_unconstrain(WlrBridge *bridge,
+		uint64_t popup_surface_id, int32_t x, int32_t y,
+		uint32_t width, uint32_t height) {
+	WmBridgePopup *entry = wm_bridge_popup_entry(bridge, popup_surface_id);
+	if (entry == NULL) {
+		return false;
+	}
+	struct wlr_box box = {
+		.x = x,
+		.y = y,
+		.width = (int32_t)width,
+		.height = (int32_t)height,
+	};
+	struct wlr_xdg_surface *base = entry->popup->base;
+	if (base->initialized) {
+		entry->has_pending_unconstrain = false;
+		wlr_xdg_popup_unconstrain_from_box(entry->popup, &box);
+	} else {
+		entry->has_pending_unconstrain = true;
+		entry->pending_box_x = box.x;
+		entry->pending_box_y = box.y;
+		entry->pending_box_width = box.width;
+		entry->pending_box_height = box.height;
+	}
+	return true;
 }
 
 static struct wlr_xdg_toplevel *wm_bridge_live_toplevel(WlrBridge *bridge,

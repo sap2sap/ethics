@@ -100,6 +100,13 @@ struct RequestEvent {
     std::string app_id;
 };
 
+struct PopupEvent {
+    uint32_t type = 0;
+    uint64_t id = 0;
+    bool has_payload = false;
+    WmXdgPopupEvent payload{};
+};
+
 struct MapProbe {
     uint64_t id = 0;
     bool ok = false;
@@ -113,6 +120,7 @@ struct Harness {
     WlrBridge* bridge = nullptr;
     std::vector<SurfaceEvent> events;
     std::vector<RequestEvent> requests;
+    std::vector<PopupEvent> popups;
     std::vector<MapProbe> map_probes;
     std::function<bool(WlrBridge*)> pending_action;
     bool action_ran = false;
@@ -207,6 +215,16 @@ void bridge_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
         }
         if (is_toplevel_request_event(type)) {
             h->requests.push_back(capture_request_event(type, id, payload));
+        }
+        if (type == static_cast<uint32_t>(WM_EVENT_XDG_POPUP_NEW)) {
+            PopupEvent ev{};
+            ev.type = type;
+            ev.id = id;
+            if (payload != nullptr) {
+                ev.has_payload = true;
+                ev.payload = *static_cast<const WmXdgPopupEvent*>(payload);
+            }
+            h->popups.push_back(ev);
         }
         if (type == static_cast<uint32_t>(WM_EVENT_SURFACE_MAP) && h->bridge != nullptr) {
             MapProbe probe{};
@@ -356,6 +374,44 @@ std::vector<RequestEvent> collect_request_events(Harness& h, size_t from, WmEven
     return out;
 }
 
+size_t popup_event_count(Harness& h) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    return h.popups.size();
+}
+
+std::optional<PopupEvent> wait_popup_event(
+    Harness& h, size_t from, const std::function<bool(const PopupEvent&)>& pred,
+    const char* what) {
+    std::optional<PopupEvent> found;
+    const bool ok = wait_until(
+        h,
+        [&]() {
+            for (size_t i = from; i < h.popups.size(); ++i) {
+                if (!pred || pred(h.popups[i])) {
+                    found = h.popups[i];
+                    return true;
+                }
+            }
+            return false;
+        },
+        what);
+    if (!ok) {
+        return std::nullopt;
+    }
+    return found;
+}
+
+size_t count_popup_events(Harness& h, size_t from, uint64_t id) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    size_t count = 0;
+    for (size_t i = from; i < h.popups.size(); ++i) {
+        if (h.popups[i].id == id) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 size_t count_request_events(Harness& h, size_t from, WmEventType type, uint64_t toplevel_id) {
     std::lock_guard<std::mutex> lock(h.mu);
     size_t count = 0;
@@ -457,6 +513,75 @@ const xdg_toplevel_listener& xdg_toplevel_listener_instance() {
         xdg_toplevel_handle_close,
         xdg_toplevel_handle_configure_bounds,
         xdg_toplevel_handle_wm_capabilities,
+    };
+    return listener;
+}
+
+struct PopupState {
+    wl_surface* surface = nullptr;
+    xdg_surface* xdg_surface = nullptr;
+    xdg_popup* xdg_popup = nullptr;
+    int configure_count = 0;
+    int32_t x = 0;
+    int32_t y = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+    int surface_configure_count = 0;
+    uint32_t configure_serial = 0;
+    int popup_done_count = 0;
+    int repositioned_count = 0;
+};
+
+void popup_surface_handle_configure(void* data, xdg_surface*, uint32_t serial) {
+    auto* state = static_cast<PopupState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->surface_configure_count++;
+    state->configure_serial = serial;
+}
+
+const xdg_surface_listener& popup_surface_listener_instance() {
+    static const xdg_surface_listener listener = {
+        popup_surface_handle_configure,
+    };
+    return listener;
+}
+
+void popup_handle_configure(void* data, xdg_popup*, int32_t x, int32_t y,
+                            int32_t width, int32_t height) {
+    auto* state = static_cast<PopupState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->configure_count++;
+    state->x = x;
+    state->y = y;
+    state->width = width;
+    state->height = height;
+}
+
+void popup_handle_popup_done(void* data, xdg_popup*) {
+    auto* state = static_cast<PopupState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->popup_done_count++;
+}
+
+void popup_handle_repositioned(void* data, xdg_popup*, uint32_t) {
+    auto* state = static_cast<PopupState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->repositioned_count++;
+}
+
+const xdg_popup_listener& xdg_popup_listener_instance() {
+    static const xdg_popup_listener listener = {
+        popup_handle_configure,
+        popup_handle_popup_done,
+        popup_handle_repositioned,
     };
     return listener;
 }
@@ -712,6 +837,82 @@ bool create_shm_buffer(const TempDir& temp, wl_shm* shm, int32_t width, int32_t 
     out->data = data;
     out->size = size;
     out->buffer = buffer;
+    return true;
+}
+
+struct SyncState {
+    bool done = false;
+};
+
+void sync_handle_done(void* data, wl_callback*, uint32_t) {
+    auto* state = static_cast<SyncState*>(data);
+    if (state != nullptr) {
+        state->done = true;
+    }
+}
+
+const wl_callback_listener& sync_listener() {
+    static const wl_callback_listener listener = {
+        sync_handle_done,
+    };
+    return listener;
+}
+
+bool client_sync_with_timeout(wl_display* display, const char* what) {
+    if (display == nullptr) {
+        ++g_failures;
+        std::cerr << "FAIL missing display for " << what << '\n';
+        return false;
+    }
+    SyncState state;
+    wl_callback* callback = wl_display_sync(display);
+    if (callback == nullptr) {
+        ++g_failures;
+        std::cerr << "FAIL wl_display_sync failed for " << what << '\n';
+        return false;
+    }
+    wl_callback_add_listener(callback, &sync_listener(), &state);
+    const bool ok = client_wait(display, [&]() { return state.done; }, what);
+    wl_callback_destroy(callback);
+    return ok;
+}
+
+bool create_popup(Client& client, xdg_surface* parent, int32_t anchor_x,
+                  int32_t anchor_y, int32_t width, int32_t height,
+                  PopupState& state) {
+    state = PopupState{};
+    xdg_positioner* positioner = xdg_wm_base_create_positioner(client.wm_base);
+    if (positioner == nullptr) {
+        return false;
+    }
+    xdg_positioner_set_size(positioner, width, height);
+    xdg_positioner_set_anchor_rect(positioner, anchor_x, anchor_y, 1, 1);
+    xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+    xdg_positioner_set_gravity(positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(
+        positioner,
+        XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+            XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    state.surface = wl_compositor_create_surface(client.compositor);
+    if (state.surface == nullptr) {
+        xdg_positioner_destroy(positioner);
+        return false;
+    }
+    wl_surface_add_listener(state.surface, &surface_listener(), nullptr);
+    state.xdg_surface = xdg_wm_base_get_xdg_surface(client.wm_base, state.surface);
+    if (state.xdg_surface == nullptr) {
+        xdg_positioner_destroy(positioner);
+        return false;
+    }
+    xdg_surface_add_listener(state.xdg_surface, &popup_surface_listener_instance(),
+                             &state);
+    state.xdg_popup = xdg_surface_get_popup(state.xdg_surface, parent, positioner);
+    if (state.xdg_popup == nullptr) {
+        xdg_positioner_destroy(positioner);
+        return false;
+    }
+    xdg_popup_add_listener(state.xdg_popup, &xdg_popup_listener_instance(), &state);
+    xdg_positioner_destroy(positioner);
     return true;
 }
 
@@ -1865,6 +2066,464 @@ void test_xdg_shell_toplevel_info() {
                   std::to_string(runner.rc));
 }
 
+void test_xdg_shell_popup_unconstrain() {
+    TempDir temp("popup");
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    EnvGuard wayland_socket("WAYLAND_SOCKET");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+    ::setenv("ETHICS_HEADLESS_OUTPUTS", "1", 1);
+    ::setenv("ETHICS_HEADLESS_SIZE", "1024x768", 1);
+    ::unsetenv("WAYLAND_DISPLAY");
+    ::unsetenv("WAYLAND_SOCKET");
+
+    const std::string socket_name =
+        "ethics-xdg-popup-test-" + std::to_string(static_cast<long long>(::getpid()));
+
+    CHECK_MSG(!wlr_bridge_xdg_popup_unconstrain(nullptr, 0, 0, 0, 1024, 768),
+              "popup unconstrain must reject null bridge with id 0");
+    CHECK_MSG(!wlr_bridge_xdg_popup_unconstrain(nullptr, 1, 0, 0, 1024, 768),
+              "popup unconstrain must reject null bridge with id 1");
+    CHECK_MSG(!wlr_bridge_xdg_popup_unconstrain(nullptr, 0xdeadbeefULL, 0, 0, 1024, 768),
+              "popup unconstrain must reject null bridge with unknown id");
+
+    Harness harness;
+    BridgeRunner runner;
+    CHECK_MSG(runner.start(harness, socket_name),
+              "failed to start headless bridge for popup test");
+    if (runner.bridge == nullptr) {
+        return;
+    }
+
+    {
+        Client client;
+        client.display = wl_display_connect(socket_name.c_str());
+        CHECK_MSG(client.display != nullptr, "popup test wl_display_connect failed");
+        if (client.display == nullptr) {
+            return;
+        }
+        client.registry = wl_display_get_registry(client.display);
+        CHECK_MSG(client.registry != nullptr, "popup test wl_display_get_registry failed");
+        if (client.registry != nullptr) {
+            wl_registry_add_listener(client.registry, &registry_listener(), &client);
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "popup test initial roundtrip failed");
+        CHECK_MSG(client.compositor != nullptr, "wl_compositor global missing");
+        CHECK_MSG(client.shm != nullptr, "wl_shm global missing");
+        CHECK_MSG(client.wm_base != nullptr, "xdg_wm_base global missing");
+        if (client.compositor == nullptr || client.shm == nullptr ||
+            client.wm_base == nullptr) {
+            return;
+        }
+        xdg_wm_base_add_listener(client.wm_base, &wm_base_listener_instance(), &client);
+
+        wl_surface* trigger = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(trigger != nullptr, "failed to create popup test trigger surface");
+        if (trigger == nullptr) {
+            return;
+        }
+
+        bool invalid_null_bridge = false;
+        bool invalid_zero = false;
+        bool invalid_unknown = false;
+        bool invalid_max = false;
+        const auto invalid_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                invalid_null_bridge = !wlr_bridge_xdg_popup_unconstrain(
+                    nullptr, 1, 0, 0, 1024, 768);
+                invalid_zero =
+                    !wlr_bridge_xdg_popup_unconstrain(bridge, 0, 0, 0, 1024, 768);
+                invalid_unknown = !wlr_bridge_xdg_popup_unconstrain(
+                    bridge, 0xdeadbeefULL, 0, 0, 1024, 768);
+                invalid_max = !wlr_bridge_xdg_popup_unconstrain(
+                    bridge, UINT64_MAX, 0, 0, 1024, 768);
+                return true;
+            },
+            "invalid popup unconstrain checks on event loop");
+        CHECK_MSG(invalid_ran.has_value(),
+                  "failed to run invalid popup unconstrain checks on event-loop thread");
+        CHECK_MSG(invalid_null_bridge, "popup unconstrain must reject null bridge");
+        CHECK_MSG(invalid_zero, "popup unconstrain must reject id 0");
+        CHECK_MSG(invalid_unknown, "popup unconstrain must reject unknown id");
+        CHECK_MSG(invalid_max, "popup unconstrain must reject UINT64_MAX id");
+
+        const int32_t toplevel_width = 64;
+        const int32_t toplevel_height = 48;
+        ShmBuffer toplevel_shm;
+        CHECK_MSG(create_shm_buffer(temp, client.shm, toplevel_width, toplevel_height,
+                                    &toplevel_shm),
+                  "failed to create toplevel shm buffer for popup test");
+        if (toplevel_shm.buffer == nullptr) {
+            return;
+        }
+        const int32_t popup_width = 200;
+        const int32_t popup_height = 100;
+        ShmBuffer popup_shm;
+        CHECK_MSG(create_shm_buffer(temp, client.shm, popup_width, popup_height,
+                                    &popup_shm),
+                  "failed to create popup shm buffer for popup test");
+        if (popup_shm.buffer == nullptr) {
+            return;
+        }
+
+        ToplevelState toplevel;
+        toplevel.surface = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(toplevel.surface != nullptr,
+                  "failed to create popup test toplevel surface");
+        if (toplevel.surface == nullptr) {
+            return;
+        }
+        wl_surface_add_listener(toplevel.surface, &surface_listener(), nullptr);
+        toplevel.xdg_surface =
+            xdg_wm_base_get_xdg_surface(client.wm_base, toplevel.surface);
+        CHECK_MSG(toplevel.xdg_surface != nullptr,
+                  "failed to create popup test toplevel xdg_surface");
+        if (toplevel.xdg_surface == nullptr) {
+            return;
+        }
+        xdg_surface_add_listener(toplevel.xdg_surface, &xdg_surface_listener_instance(),
+                                 &toplevel);
+        toplevel.xdg_toplevel = xdg_surface_get_toplevel(toplevel.xdg_surface);
+        CHECK_MSG(toplevel.xdg_toplevel != nullptr,
+                  "failed to create popup test xdg_toplevel");
+        if (toplevel.xdg_toplevel == nullptr) {
+            return;
+        }
+        xdg_toplevel_add_listener(toplevel.xdg_toplevel,
+                                  &xdg_toplevel_listener_instance(), &toplevel);
+
+        wl_surface_commit(toplevel.surface);
+        const bool toplevel_configured = client_wait(
+            client.display,
+            [&]() {
+                return toplevel.configure_count > 0 &&
+                       toplevel.surface_configure_count > 0;
+            },
+            "initial toplevel configure for popup test");
+        CHECK_MSG(toplevel_configured,
+                  "timeout waiting for popup test toplevel configure");
+        if (!toplevel_configured) {
+            return;
+        }
+        CHECK_MSG(toplevel.configure_serial != 0,
+                  "popup test toplevel configure serial must be nonzero");
+        xdg_surface_ack_configure(toplevel.xdg_surface, toplevel.configure_serial);
+
+        size_t mark = event_count(harness);
+        wl_surface_attach(toplevel.surface, toplevel_shm.buffer, 0, 0);
+        wl_surface_damage(toplevel.surface, 0, 0, toplevel_width, toplevel_height);
+        wl_surface_commit(toplevel.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after popup test toplevel map commit failed");
+        auto toplevel_map = wait_new_event(harness, mark, WM_EVENT_SURFACE_MAP, {},
+                                           "popup test toplevel map event");
+        if (!toplevel_map.has_value()) {
+            return;
+        }
+        const uint64_t toplevel_id = toplevel_map->id;
+        CHECK_MSG(toplevel_id != 0, "popup test toplevel id must be nonzero");
+        CHECK_MSG(toplevel_map->has_payload &&
+                      toplevel_map->payload.surface_id == toplevel_id &&
+                      toplevel_map->payload.parent_id == 0,
+                  "popup test toplevel map payload mismatch");
+
+        const int32_t naive_x = 1001;
+        const int32_t naive_y = 501;
+        const size_t popup_start = popup_event_count(harness);
+        PopupState popup;
+        CHECK_MSG(create_popup(client, toplevel.xdg_surface, 1000, 500, popup_width,
+                               popup_height, popup),
+                  "failed to create xdg popup");
+        if (popup.xdg_popup == nullptr) {
+            return;
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after xdg popup creation failed");
+        auto popup_ev =
+            wait_popup_event(harness, popup_start, {}, "xdg popup new event");
+        if (!popup_ev.has_value()) {
+            return;
+        }
+        CHECK_MSG(popup_ev->type == static_cast<uint32_t>(WM_EVENT_XDG_POPUP_NEW),
+                  "popup event type mismatch");
+        CHECK_MSG(popup_ev->has_payload, "popup new event missing WmXdgPopupEvent payload");
+        CHECK_MSG(popup_ev->id != 0, "popup new event id must be nonzero");
+        const uint64_t popup_id = popup_ev->id;
+        CHECK_MSG(popup_ev->has_payload && popup_ev->payload.surface_id == popup_id,
+                  "popup new payload surface_id must equal event id");
+        CHECK_MSG(popup_ev->has_payload && popup_ev->payload.parent_id == toplevel_id,
+                  "popup new payload parent_id must equal toplevel surface id");
+        CHECK_MSG(popup_id != toplevel_id, "popup id must differ from toplevel id");
+        CHECK_MSG(count_popup_events(harness, popup_start, popup_id) == 1,
+                  "creating one popup must emit exactly one xdg_popup_new event");
+
+        WmSurfaceInfo popup_info{};
+        const auto popup_info_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_surface_info(bridge, popup_id, &popup_info);
+            },
+            "popup surface_info on event loop");
+        CHECK_MSG(popup_info_ran.has_value(),
+                  "popup surface_info did not run on event-loop thread");
+        CHECK_MSG(popup_info_ran.has_value() && *popup_info_ran,
+                  "popup surface_info must succeed for live popup surface");
+        CHECK_MSG(popup_info.id == popup_id, "popup surface_info id mismatch");
+        CHECK_MSG(popup_info.parent_id == toplevel_id,
+                  "popup surface_info parent_id must equal toplevel id");
+
+        bool toplevel_as_popup_rejected = false;
+        const auto toplevel_reject_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                toplevel_as_popup_rejected = !wlr_bridge_xdg_popup_unconstrain(
+                    bridge, toplevel_id, 0, 0, 1024, 768);
+                return toplevel_as_popup_rejected;
+            },
+            "toplevel id popup unconstrain rejection on event loop");
+        CHECK_MSG(toplevel_reject_ran.has_value(),
+                  "failed to run toplevel id popup unconstrain check on event-loop thread");
+        CHECK_MSG(toplevel_as_popup_rejected,
+                  "popup unconstrain must reject a toplevel surface id");
+
+        wl_surface_commit(popup.surface);
+        const bool initial_popup_configured = client_wait(
+            client.display,
+            [&]() {
+                return popup.configure_count > 0 && popup.surface_configure_count > 0;
+            },
+            "initial xdg popup configure");
+        CHECK_MSG(initial_popup_configured,
+                  "timeout waiting for initial xdg popup configure");
+        if (!initial_popup_configured) {
+            return;
+        }
+        CHECK_MSG(popup.configure_serial != 0,
+                  "initial popup configure serial must be nonzero");
+        CHECK_MSG(popup.width == popup_width && popup.height == popup_height,
+                  "initial popup configure size must match positioner size");
+        CHECK_MSG(popup.x == naive_x && popup.y == naive_y,
+                  "initial popup configure must use naive unconstrained placement");
+        xdg_surface_ack_configure(popup.xdg_surface, popup.configure_serial);
+
+        const int prev_popup_configures = popup.configure_count;
+        const int prev_surface_configures = popup.surface_configure_count;
+        bool unconstrained = false;
+        const auto unconstrain_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                unconstrained = wlr_bridge_xdg_popup_unconstrain(
+                    bridge, popup_id, 0, 0, 1024, 768);
+                return unconstrained;
+            },
+            "popup unconstrain on event loop");
+        CHECK_MSG(unconstrain_ran.has_value(),
+                  "popup unconstrain did not run on event-loop thread");
+        CHECK_MSG(unconstrain_ran.has_value() && *unconstrain_ran,
+                  "popup unconstrain must succeed for live popup id");
+        CHECK_MSG(unconstrained, "popup unconstrain returned false for live popup id");
+
+        const bool constrained_configured = client_wait(
+            client.display,
+            [&]() {
+                return popup.configure_count > prev_popup_configures &&
+                       popup.surface_configure_count > prev_surface_configures;
+            },
+            "constrained xdg popup configure");
+        CHECK_MSG(constrained_configured,
+                  "timeout waiting for constrained popup configure");
+        if (!constrained_configured) {
+            return;
+        }
+        CHECK_MSG(popup.configure_serial != 0,
+                  "constrained popup configure serial must be nonzero");
+        CHECK_MSG(popup.x >= 0 && popup.y >= 0,
+                  "constrained popup position must be non-negative");
+        CHECK_MSG(popup.width > 0 && popup.height > 0,
+                  "constrained popup size must stay positive");
+        CHECK_MSG(popup.x + popup.width <= 1024,
+                  "constrained popup right edge must fit policy box width");
+        CHECK_MSG(popup.y + popup.height <= 768,
+                  "constrained popup bottom edge must fit policy box height");
+        CHECK_MSG(!(popup.x == naive_x && popup.y == naive_y),
+                  "popup unconstrain must move popup away from naive placement");
+        xdg_surface_ack_configure(popup.xdg_surface, popup.configure_serial);
+
+        wl_surface_attach(popup.surface, popup_shm.buffer, 0, 0);
+        wl_surface_damage(popup.surface, 0, 0, popup_width, popup_height);
+        wl_surface_commit(popup.surface);
+        const bool popup_map_synced = client_sync_with_timeout(
+            client.display, "popup map commit roundtrip");
+        CHECK_MSG(popup_map_synced,
+                  "popup surface map commit must complete without hang or protocol error");
+
+        WmSurfaceInfo mapped_popup_info{};
+        const auto mapped_info_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_surface_info(bridge, popup_id, &mapped_popup_info);
+            },
+            "mapped popup surface_info on event loop");
+        CHECK_MSG(mapped_info_ran.has_value() && mapped_info_ran.value_or(false),
+                  "mapped popup must still resolve via surface_info");
+        CHECK_MSG(mapped_popup_info.id == popup_id &&
+                      mapped_popup_info.parent_id == toplevel_id,
+                  "mapped popup surface_info must keep popup parent id");
+
+        const size_t nested_start = popup_event_count(harness);
+        PopupState nested;
+        CHECK_MSG(create_popup(client, popup.xdg_surface, 10, 5, 80, 40, nested),
+                  "failed to create nested xdg popup");
+        if (nested.xdg_popup == nullptr) {
+            return;
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after nested xdg popup creation failed");
+        auto nested_ev =
+            wait_popup_event(harness, nested_start, {}, "nested xdg popup new event");
+        if (!nested_ev.has_value()) {
+            return;
+        }
+        CHECK_MSG(nested_ev->has_payload, "nested popup event missing payload");
+        CHECK_MSG(nested_ev->id != 0, "nested popup id must be nonzero");
+        const uint64_t nested_id = nested_ev->id;
+        CHECK_MSG(nested_id != popup_id && nested_id != toplevel_id,
+                  "nested popup id must be fresh");
+        CHECK_MSG(nested_ev->has_payload && nested_ev->payload.surface_id == nested_id,
+                  "nested popup payload surface_id must equal event id");
+        CHECK_MSG(nested_ev->has_payload && nested_ev->payload.parent_id == popup_id,
+                  "nested popup payload parent_id must equal parent popup surface id");
+
+        WmSurfaceInfo nested_info{};
+        const auto nested_info_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_surface_info(bridge, nested_id, &nested_info);
+            },
+            "nested popup surface_info on event loop");
+        CHECK_MSG(nested_info_ran.has_value() && nested_info_ran.value_or(false),
+                  "nested popup surface_info must succeed");
+        CHECK_MSG(nested_info.id == nested_id && nested_info.parent_id == popup_id,
+                  "nested popup surface_info parent_id must equal parent popup id");
+
+        size_t nested_destroy_mark = event_count(harness);
+        xdg_popup_destroy(nested.xdg_popup);
+        nested.xdg_popup = nullptr;
+        xdg_surface_destroy(nested.xdg_surface);
+        nested.xdg_surface = nullptr;
+        wl_surface_destroy(nested.surface);
+        nested.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after nested popup destroy failed");
+        auto nested_destroy = wait_new_event(
+            harness, nested_destroy_mark, WM_EVENT_SURFACE_DESTROY,
+            [&](uint64_t id) { return id == nested_id; },
+            "nested popup surface destroy event");
+        CHECK_MSG(nested_destroy.has_value(),
+                  "missing nested popup surface destroy event");
+
+        size_t popup_destroy_mark = event_count(harness);
+        xdg_popup_destroy(popup.xdg_popup);
+        popup.xdg_popup = nullptr;
+        xdg_surface_destroy(popup.xdg_surface);
+        popup.xdg_surface = nullptr;
+        wl_surface_destroy(popup.surface);
+        popup.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after popup destroy failed");
+        auto popup_destroy = wait_new_event(
+            harness, popup_destroy_mark, WM_EVENT_SURFACE_DESTROY,
+            [&](uint64_t id) { return id == popup_id; },
+            "popup surface destroy event");
+        CHECK_MSG(popup_destroy.has_value(), "missing popup surface destroy event");
+
+        bool stale_popup_rejected = false;
+        bool stale_nested_rejected = false;
+        const auto stale_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                stale_popup_rejected = !wlr_bridge_xdg_popup_unconstrain(
+                    bridge, popup_id, 0, 0, 1024, 768);
+                stale_nested_rejected = !wlr_bridge_xdg_popup_unconstrain(
+                    bridge, nested_id, 0, 0, 1024, 768);
+                return true;
+            },
+            "stale popup unconstrain checks on event loop");
+        CHECK_MSG(stale_ran.has_value(),
+                  "failed to run stale popup unconstrain checks on event-loop thread");
+        CHECK_MSG(stale_popup_rejected,
+                  "popup unconstrain must reject destroyed popup id");
+        CHECK_MSG(stale_nested_rejected,
+                  "popup unconstrain must reject destroyed nested popup id");
+
+        const size_t redo_start = popup_event_count(harness);
+        PopupState redo_popup;
+        CHECK_MSG(create_popup(client, toplevel.xdg_surface, 1000, 500, popup_width,
+                               popup_height, redo_popup),
+                  "failed to create replacement popup for toplevel destroy test");
+        if (redo_popup.xdg_popup == nullptr) {
+            return;
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after replacement popup creation failed");
+        auto redo_ev =
+            wait_popup_event(harness, redo_start, {}, "replacement popup new event");
+        if (!redo_ev.has_value()) {
+            return;
+        }
+        CHECK_MSG(redo_ev->has_payload && redo_ev->id != 0 &&
+                      redo_ev->payload.surface_id == redo_ev->id &&
+                      redo_ev->payload.parent_id == toplevel_id,
+                  "replacement popup event payload mismatch");
+        const uint64_t redo_popup_id = redo_ev->id;
+
+        xdg_toplevel_destroy(toplevel.xdg_toplevel);
+        toplevel.xdg_toplevel = nullptr;
+        xdg_surface_destroy(toplevel.xdg_surface);
+        toplevel.xdg_surface = nullptr;
+        wl_surface_destroy(toplevel.surface);
+        toplevel.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after popup test toplevel destroy failed");
+
+        bool dead_after_toplevel = false;
+        const auto dead_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                dead_after_toplevel = !wlr_bridge_xdg_popup_unconstrain(
+                    bridge, redo_popup_id, 0, 0, 1024, 768);
+                return dead_after_toplevel;
+            },
+            "popup unconstrain after toplevel destroy on event loop");
+        CHECK_MSG(dead_ran.has_value(),
+                  "failed to run popup unconstrain check after toplevel destroy");
+        CHECK_MSG(dead_after_toplevel,
+                  "popup unconstrain must reject popup id after toplevel destroy");
+
+        xdg_popup_destroy(redo_popup.xdg_popup);
+        redo_popup.xdg_popup = nullptr;
+        xdg_surface_destroy(redo_popup.xdg_surface);
+        redo_popup.xdg_surface = nullptr;
+        wl_surface_destroy(redo_popup.surface);
+        redo_popup.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after replacement popup destroy failed");
+
+        wl_surface_destroy(trigger);
+    }
+
+    runner.stop();
+    CHECK_MSG(runner.rc == 0,
+              "wlr_bridge_run must return 0 after terminate in popup test, got " +
+                  std::to_string(runner.rc));
+}
+
 } // namespace
 
 int main() {
@@ -1872,6 +2531,7 @@ int main() {
     test_xdg_shell_toplevel_requests();
     test_xdg_shell_toplevel_configure_close();
     test_xdg_shell_toplevel_info();
+    test_xdg_shell_popup_unconstrain();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

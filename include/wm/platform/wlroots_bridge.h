@@ -39,7 +39,8 @@ typedef enum {
     WM_EVENT_TOPLEVEL_FULLSCREEN,
     WM_EVENT_TOPLEVEL_MINIMIZE,
     WM_EVENT_TOPLEVEL_SET_TITLE,
-    WM_EVENT_TOPLEVEL_SET_APP_ID
+    WM_EVENT_TOPLEVEL_SET_APP_ID,
+    WM_EVENT_XDG_POPUP_NEW
 } WmEventType;
 typedef struct {
     WmOutputId id;
@@ -73,6 +74,7 @@ typedef struct { uint64_t toplevel_id; uint32_t serial; uint32_t edges; } WmTopl
 typedef struct { uint64_t toplevel_id; } WmToplevelStateEvent;
 typedef struct { uint64_t toplevel_id; char title[256]; } WmToplevelTitleEvent;
 typedef struct { uint64_t toplevel_id; char app_id[128]; } WmToplevelAppIdEvent;
+typedef struct { uint64_t surface_id; uint64_t parent_id; } WmXdgPopupEvent;
 typedef struct {
     uint64_t toplevel_id;
     char title[256];
@@ -103,6 +105,7 @@ bool wlr_bridge_seat_keyboard_enter(WlrBridge *bridge, uint64_t surface_id);
 bool wlr_bridge_cursor_warp(WlrBridge *bridge, double x, double y);
 bool wlr_bridge_toplevel_configure(WlrBridge *bridge, uint64_t toplevel_id, uint32_t width, uint32_t height, bool activated, bool tiled);
 bool wlr_bridge_toplevel_close(WlrBridge *bridge, uint64_t toplevel_id);
+bool wlr_bridge_xdg_popup_unconstrain(WlrBridge *bridge, uint64_t popup_surface_id, int32_t x, int32_t y, uint32_t width, uint32_t height);
 int wlr_bridge_run(WlrBridge*);
 void wlr_bridge_terminate(WlrBridge*);
 void wlr_bridge_destroy(WlrBridge*);
