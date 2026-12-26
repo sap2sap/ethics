@@ -11,6 +11,7 @@
 #include <wlr/backend/headless.h>
 #include <wlr/backend/multi.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
 
 #include "wm/util/log_c.h"
 
@@ -186,6 +187,15 @@ static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
 	}
 	event->x = 0;
 	event->y = 0;
+	WlrBridge *bridge = state->bridge;
+	if (bridge != NULL && bridge->output_layout != NULL) {
+		struct wlr_output_layout_output *layout_output =
+			wlr_output_layout_get(bridge->output_layout, output);
+		if (layout_output != NULL) {
+			event->x = layout_output->x;
+			event->y = layout_output->y;
+		}
+	}
 	event->width = output->width > 0 ? (uint32_t)output->width : 0u;
 	event->height = output->height > 0 ? (uint32_t)output->height : 0u;
 	event->scale = output->scale > 0.0f
@@ -267,24 +277,52 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_output) {
 		return;
 	}
 	const char *name = output->name != NULL ? output->name : "<unnamed>";
+	if (bridge->output_layout == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "output",
+			"missing output layout for output %s", name);
+		return;
+	}
 	if (!wlr_output_init_render(output, bridge->allocator, bridge->renderer)) {
 		wm_log_c(WM_LOG_C_ERROR, "output",
 			"failed to initialize render for output %s", name);
 		return;
 	}
-	if (wm_bridge_output_create(bridge, output) == NULL) {
+	WmBridgeOutput *state = wm_bridge_output_create(bridge, output);
+	if (state == NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "output",
 			"failed to register output %s", name);
 		return;
 	}
+	if (wlr_output_layout_add_auto(bridge->output_layout, output) == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "output",
+			"failed to add output %s to layout", name);
+		wm_id_table_free(&bridge->output_ids, state->id);
+		wm_bridge_output_detach(state);
+		free(state);
+		return;
+	}
 	wm_log_c(WM_LOG_C_DEBUG, "output", "new output: %s", name);
 	wm_bridge_output_enable_commit(output);
+	WmOutputEvent event;
+	wm_bridge_output_fill_event(state, &event);
+	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_OUTPUT_ADDED, state->id, event);
 }
 
 bool wm_bridge_output_init(WlrBridge *bridge) {
-	if (bridge == NULL || bridge->backend == NULL) {
+	if (bridge == NULL || bridge->backend == NULL || bridge->display == NULL) {
 		return false;
 	}
+	if (bridge->output_layout != NULL) {
+		return false;
+	}
+	struct wlr_output_layout *layout =
+		wlr_output_layout_create(bridge->display);
+	if (layout == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "output",
+			"failed to create output layout");
+		return false;
+	}
+	bridge->output_layout = layout;
 	WM_LISTENER_ATTACH(&bridge->new_output, &bridge->backend->events.new_output,
 		wm_bridge_handle_new_output);
 	bridge->headless_backend = wm_bridge_headless_backend(bridge->backend);
@@ -308,6 +346,10 @@ void wm_bridge_output_finish(WlrBridge *bridge) {
 		bridge->headless_idle = NULL;
 	}
 	WM_LISTENER_DETACH(&bridge->new_output);
+	if (bridge->output_layout != NULL) {
+		wlr_output_layout_destroy(bridge->output_layout);
+		bridge->output_layout = NULL;
+	}
 	WmBridgeOutput *state;
 	WmBridgeOutput *tmp;
 	wl_list_for_each_safe(state, tmp, &bridge->outputs, link) {
