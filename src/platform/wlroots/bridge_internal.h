@@ -57,6 +57,17 @@ typedef struct WmIdTable {
 	uint32_t count;
 } WmIdTable;
 
+#define WM_BRIDGE_POINTER_QUEUE_CAP 64u
+
+typedef struct WmBridgePointerEvent {
+	WmEventType type;
+	union {
+		WmPointerMotionEvent motion;
+		WmPointerButtonEvent button;
+		WmPointerAxisEvent axis;
+	} payload;
+} WmBridgePointerEvent;
+
 typedef struct WmBridgeOutput {
 	struct wl_list link;
 	WlrBridge *bridge;
@@ -91,6 +102,13 @@ struct WlrBridge {
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *xcursor_manager;
 	struct wl_listener cursor_layout_add;
+	struct wl_listener cursor_motion;
+	struct wl_listener cursor_motion_absolute;
+	struct wl_listener cursor_button;
+	struct wl_listener cursor_axis;
+	struct wl_listener cursor_frame;
+	WmBridgePointerEvent pointer_queue[WM_BRIDGE_POINTER_QUEUE_CAP];
+	uint32_t pointer_queue_count;
 	struct xkb_context *xkb_context;
 	struct xkb_keymap *xkb_keymap;
 	struct wl_listener new_output;

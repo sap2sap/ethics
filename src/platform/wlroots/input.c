@@ -2,6 +2,7 @@
 
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_input_device.h>
 
 #include "wm/util/log_c.h"
@@ -21,6 +22,9 @@ static void wm_bridge_input_handle_keyboard(WlrBridge *bridge,
 static void wm_bridge_input_handle_pointer(WlrBridge *bridge,
 		struct wlr_input_device *device) {
 	wm_bridge_input_log_device("pointer", device);
+	if (bridge->cursor != NULL) {
+		wlr_cursor_attach_input_device(bridge->cursor, device);
+	}
 	wm_bridge_seat_attach_device(bridge, device);
 }
 
