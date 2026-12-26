@@ -1,0 +1,788 @@
+#include "wm/platform/wlroots_bridge.h"
+#include "xdg-shell-client-protocol.h"
+
+#include <wayland-client.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <poll.h>
+#include <string>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const char* expr, int line, const std::string& detail = {}) {
+    if (condition) {
+        return;
+    }
+    ++g_failures;
+    std::cerr << "FAIL line " << line << ": " << expr;
+    if (!detail.empty()) {
+        std::cerr << " (" << detail << ")";
+    }
+    std::cerr << '\n';
+}
+
+#define CHECK(cond) check((cond), #cond, __LINE__)
+#define CHECK_MSG(cond, msg) check((cond), #cond, __LINE__, (msg))
+
+struct EnvGuard {
+    std::string name;
+    std::optional<std::string> old;
+
+    explicit EnvGuard(const char* env_name) : name(env_name) {
+        const char* value = std::getenv(env_name);
+        if (value != nullptr) {
+            old = value;
+        }
+    }
+
+    ~EnvGuard() {
+        if (old.has_value()) {
+            ::setenv(name.c_str(), old->c_str(), 1);
+        } else {
+            ::unsetenv(name.c_str());
+        }
+    }
+};
+
+struct TempDir {
+    std::filesystem::path path;
+
+    explicit TempDir(const std::string& tag) {
+        const std::filesystem::path base = std::filesystem::temp_directory_path();
+        const std::string name =
+            "ethics-xdg-" + tag + "-" + std::to_string(static_cast<long long>(::getpid()));
+        path = base / name;
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+        std::filesystem::create_directories(path, ec);
+        ::chmod(path.c_str(), 0700);
+    }
+
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+struct SurfaceEvent {
+    uint32_t type = 0;
+    uint64_t id = 0;
+    bool has_payload = false;
+    WmSurfaceEvent payload{};
+};
+
+struct MapProbe {
+    uint64_t id = 0;
+    bool ok = false;
+    bool null_rejected = false;
+    WmSurfaceInfo info{};
+};
+
+struct Harness {
+    std::mutex mu;
+    std::condition_variable cv;
+    WlrBridge* bridge = nullptr;
+    std::vector<SurfaceEvent> events;
+    std::vector<MapProbe> map_probes;
+};
+
+bool is_surface_event(uint32_t type) {
+    return type == static_cast<uint32_t>(WM_EVENT_SURFACE_COMMIT) ||
+           type == static_cast<uint32_t>(WM_EVENT_SURFACE_DESTROY) ||
+           type == static_cast<uint32_t>(WM_EVENT_SURFACE_MAP) ||
+           type == static_cast<uint32_t>(WM_EVENT_SURFACE_UNMAP);
+}
+
+void bridge_event_cb(void* userdata, uint32_t type, uint64_t id, const void* payload) {
+    auto* h = static_cast<Harness*>(userdata);
+    if (h == nullptr) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(h->mu);
+    if (is_surface_event(type)) {
+        SurfaceEvent ev{};
+        ev.type = type;
+        ev.id = id;
+        if (payload != nullptr) {
+            ev.has_payload = true;
+            ev.payload = *static_cast<const WmSurfaceEvent*>(payload);
+        }
+        h->events.push_back(ev);
+    }
+    if (type == static_cast<uint32_t>(WM_EVENT_SURFACE_MAP) && h->bridge != nullptr) {
+        MapProbe probe{};
+        probe.id = id;
+        probe.null_rejected = !wlr_bridge_surface_info(h->bridge, id, nullptr);
+        probe.ok = wlr_bridge_surface_info(h->bridge, id, &probe.info);
+        h->map_probes.push_back(probe);
+    }
+    h->cv.notify_all();
+}
+
+constexpr auto kWaitTimeout = std::chrono::milliseconds(5000);
+
+bool wait_until(Harness& h, const std::function<bool()>& pred, const char* what) {
+    std::unique_lock<std::mutex> lock(h.mu);
+    if (h.cv.wait_for(lock, kWaitTimeout, pred)) {
+        return true;
+    }
+    ++g_failures;
+    std::cerr << "FAIL timeout waiting for " << what << '\n';
+    return false;
+}
+
+size_t event_count(Harness& h) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    return h.events.size();
+}
+
+std::optional<SurfaceEvent> wait_new_event(
+    Harness& h, size_t from, WmEventType type,
+    const std::function<bool(uint64_t)>& id_match, const char* what) {
+    std::optional<SurfaceEvent> found;
+    const bool ok = wait_until(
+        h,
+        [&]() {
+            for (size_t i = from; i < h.events.size(); ++i) {
+                if (h.events[i].type == static_cast<uint32_t>(type) &&
+                    (!id_match || id_match(h.events[i].id))) {
+                    found = h.events[i];
+                    return true;
+                }
+            }
+            return false;
+        },
+        what);
+    if (!ok) {
+        return std::nullopt;
+    }
+    return found;
+}
+
+size_t count_events_from(Harness& h, size_t from, WmEventType type, uint64_t id) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    size_t count = 0;
+    for (size_t i = from; i < h.events.size(); ++i) {
+        if (h.events[i].type == static_cast<uint32_t>(type) && h.events[i].id == id) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::optional<MapProbe> find_map_probe(Harness& h, uint64_t id) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    for (const MapProbe& probe : h.map_probes) {
+        if (probe.id == id) {
+            return probe;
+        }
+    }
+    return std::nullopt;
+}
+
+void surface_handle_enter(void*, wl_surface*, wl_output*) {}
+void surface_handle_leave(void*, wl_surface*, wl_output*) {}
+void surface_handle_preferred_scale(void*, wl_surface*, int32_t) {}
+void surface_handle_preferred_transform(void*, wl_surface*, uint32_t) {}
+
+const wl_surface_listener& surface_listener() {
+    static const wl_surface_listener listener = {
+        surface_handle_enter,
+        surface_handle_leave,
+        surface_handle_preferred_scale,
+        surface_handle_preferred_transform,
+    };
+    return listener;
+}
+
+void buffer_handle_release(void*, wl_buffer*) {}
+
+const wl_buffer_listener& buffer_listener() {
+    static const wl_buffer_listener listener = {
+        buffer_handle_release,
+    };
+    return listener;
+}
+
+struct ToplevelState {
+    wl_surface* surface = nullptr;
+    xdg_surface* xdg_surface = nullptr;
+    xdg_toplevel* xdg_toplevel = nullptr;
+    bool configured = false;
+    uint32_t configure_serial = 0;
+    int configure_count = 0;
+    int surface_configure_count = 0;
+};
+
+void xdg_surface_handle_configure(void* data, xdg_surface*, uint32_t serial) {
+    auto* state = static_cast<ToplevelState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->configured = true;
+    state->configure_serial = serial;
+    state->surface_configure_count++;
+}
+
+const xdg_surface_listener& xdg_surface_listener_instance() {
+    static const xdg_surface_listener listener = {
+        xdg_surface_handle_configure,
+    };
+    return listener;
+}
+
+void xdg_toplevel_handle_configure(void* data, xdg_toplevel*, int32_t, int32_t,
+                                   wl_array*) {
+    auto* state = static_cast<ToplevelState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->configured = true;
+    state->configure_count++;
+}
+
+void xdg_toplevel_handle_close(void*, xdg_toplevel*) {}
+void xdg_toplevel_handle_configure_bounds(void*, xdg_toplevel*, int32_t, int32_t) {}
+void xdg_toplevel_handle_wm_capabilities(void*, xdg_toplevel*, wl_array*) {}
+
+const xdg_toplevel_listener& xdg_toplevel_listener_instance() {
+    static const xdg_toplevel_listener listener = {
+        xdg_toplevel_handle_configure,
+        xdg_toplevel_handle_close,
+        xdg_toplevel_handle_configure_bounds,
+        xdg_toplevel_handle_wm_capabilities,
+    };
+    return listener;
+}
+
+void wm_base_handle_ping(void*, xdg_wm_base* base, uint32_t serial) {
+    if (base != nullptr) {
+        xdg_wm_base_pong(base, serial);
+    }
+}
+
+const xdg_wm_base_listener& wm_base_listener_instance() {
+    static const xdg_wm_base_listener listener = {
+        wm_base_handle_ping,
+    };
+    return listener;
+}
+
+struct Client {
+    wl_display* display = nullptr;
+    wl_registry* registry = nullptr;
+    wl_compositor* compositor = nullptr;
+    wl_shm* shm = nullptr;
+    xdg_wm_base* wm_base = nullptr;
+
+    ~Client() {
+        if (wm_base != nullptr) {
+            xdg_wm_base_destroy(wm_base);
+        }
+        if (shm != nullptr) {
+            wl_shm_destroy(shm);
+        }
+        if (compositor != nullptr) {
+            wl_compositor_destroy(compositor);
+        }
+        if (registry != nullptr) {
+            wl_registry_destroy(registry);
+        }
+        if (display != nullptr) {
+            wl_display_flush(display);
+            wl_display_disconnect(display);
+        }
+    }
+};
+
+void registry_handle_global(void* data, wl_registry* registry, uint32_t name,
+                            const char* interface, uint32_t version) {
+    auto* client = static_cast<Client*>(data);
+    if (client == nullptr) {
+        return;
+    }
+    if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
+        const uint32_t bind_version = version < 4u ? version : 4u;
+        client->compositor = static_cast<wl_compositor*>(
+            wl_registry_bind(registry, name, &wl_compositor_interface, bind_version));
+    } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
+        client->shm = static_cast<wl_shm*>(
+            wl_registry_bind(registry, name, &wl_shm_interface, 1));
+    } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
+        const uint32_t bind_version = version < 6u ? version : 6u;
+        client->wm_base = static_cast<xdg_wm_base*>(
+            wl_registry_bind(registry, name, &xdg_wm_base_interface, bind_version));
+    }
+}
+
+void registry_handle_global_remove(void*, wl_registry*, uint32_t) {}
+
+const wl_registry_listener& registry_listener() {
+    static const wl_registry_listener listener = {
+        registry_handle_global,
+        registry_handle_global_remove,
+    };
+    return listener;
+}
+
+struct BridgeRunner {
+    Harness* harness = nullptr;
+    WlrBridge* bridge = nullptr;
+    std::thread thread;
+    int rc = -1;
+    bool joined = false;
+
+    bool start(Harness& h, const std::string& socket_name) {
+        harness = &h;
+        bridge = wlr_bridge_create(bridge_event_cb, &h);
+        if (bridge == nullptr) {
+            return false;
+        }
+        h.bridge = bridge;
+        if (!wlr_bridge_set_socket_name(bridge, socket_name.c_str()) ||
+            !wlr_bridge_start(bridge)) {
+            wlr_bridge_destroy(bridge);
+            bridge = nullptr;
+            h.bridge = nullptr;
+            return false;
+        }
+        thread = std::thread([this]() { rc = wlr_bridge_run(bridge); });
+        return true;
+    }
+
+    void stop() {
+        if (bridge != nullptr && !joined) {
+            if (thread.joinable()) {
+                wlr_bridge_terminate(bridge);
+                thread.join();
+            }
+            joined = true;
+        }
+        if (bridge != nullptr) {
+            wlr_bridge_destroy(bridge);
+            bridge = nullptr;
+            if (harness != nullptr) {
+                harness->bridge = nullptr;
+            }
+        }
+    }
+
+    ~BridgeRunner() {
+        stop();
+    }
+};
+
+bool client_wait(wl_display* display, const std::function<bool()>& pred, const char* what) {
+    const auto deadline = std::chrono::steady_clock::now() + kWaitTimeout;
+    while (!pred()) {
+        if (wl_display_dispatch_pending(display) < 0) {
+            ++g_failures;
+            std::cerr << "FAIL dispatch_pending error waiting for " << what << '\n';
+            return false;
+        }
+        if (wl_display_flush(display) < 0 && errno != EAGAIN) {
+            ++g_failures;
+            std::cerr << "FAIL flush error waiting for " << what << '\n';
+            return false;
+        }
+        if (pred()) {
+            return true;
+        }
+        const auto remaining = deadline - std::chrono::steady_clock::now();
+        if (remaining <= std::chrono::steady_clock::duration::zero()) {
+            ++g_failures;
+            std::cerr << "FAIL timeout waiting for " << what << '\n';
+            return false;
+        }
+        auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+        if (wait_ms > 100) {
+            wait_ms = 100;
+        }
+        pollfd pfd{};
+        pfd.fd = wl_display_get_fd(display);
+        pfd.events = POLLIN;
+        const int rc = ::poll(&pfd, 1, static_cast<int>(wait_ms));
+        if (rc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ++g_failures;
+            std::cerr << "FAIL poll error waiting for " << what << '\n';
+            return false;
+        }
+        if (rc > 0 && (pfd.revents & POLLIN) != 0) {
+            if (wl_display_dispatch(display) < 0) {
+                ++g_failures;
+                std::cerr << "FAIL dispatch error waiting for " << what << '\n';
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+struct ShmBuffer {
+    int fd = -1;
+    void* data = nullptr;
+    size_t size = 0;
+    wl_buffer* buffer = nullptr;
+
+    ~ShmBuffer() {
+        if (buffer != nullptr) {
+            wl_buffer_destroy(buffer);
+        }
+        if (data != nullptr && data != MAP_FAILED) {
+            ::munmap(data, size);
+        }
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+};
+
+bool create_shm_buffer(const TempDir& temp, wl_shm* shm, int32_t width, int32_t height,
+                       ShmBuffer* out) {
+    if (shm == nullptr || out == nullptr || width <= 0 || height <= 0) {
+        return false;
+    }
+    const std::string pattern = (temp.path / "shm-XXXXXX").string();
+    std::vector<char> path(pattern.begin(), pattern.end());
+    path.push_back('\0');
+    const int fd = ::mkstemp(path.data());
+    if (fd < 0) {
+        return false;
+    }
+    ::unlink(path.data());
+    const size_t size =
+        static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    if (::ftruncate(fd, static_cast<off_t>(size)) != 0) {
+        ::close(fd);
+        return false;
+    }
+    void* data = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (data == MAP_FAILED) {
+        ::close(fd);
+        return false;
+    }
+    std::memset(data, 0x33, size);
+    wl_shm_pool* pool = wl_shm_create_pool(shm, fd, static_cast<int32_t>(size));
+    if (pool == nullptr) {
+        ::munmap(data, size);
+        ::close(fd);
+        return false;
+    }
+    wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4,
+                                                  WL_SHM_FORMAT_XRGB8888);
+    wl_shm_pool_destroy(pool);
+    if (buffer == nullptr) {
+        ::munmap(data, size);
+        ::close(fd);
+        return false;
+    }
+    wl_buffer_add_listener(buffer, &buffer_listener(), nullptr);
+    out->fd = fd;
+    out->data = data;
+    out->size = size;
+    out->buffer = buffer;
+    return true;
+}
+
+void test_xdg_shell_toplevel_lifecycle() {
+    TempDir temp("lifecycle");
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    EnvGuard wayland_socket("WAYLAND_SOCKET");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+    ::setenv("ETHICS_HEADLESS_OUTPUTS", "1", 1);
+    ::setenv("ETHICS_HEADLESS_SIZE", "640x480", 1);
+    ::unsetenv("WAYLAND_DISPLAY");
+    ::unsetenv("WAYLAND_SOCKET");
+
+    const std::string socket_name =
+        "ethics-xdg-test-" + std::to_string(static_cast<long long>(::getpid()));
+
+    Harness harness;
+    BridgeRunner runner;
+    CHECK_MSG(runner.start(harness, socket_name), "failed to start headless bridge");
+    if (runner.bridge == nullptr) {
+        return;
+    }
+
+    {
+        Client client;
+        client.display = wl_display_connect(socket_name.c_str());
+        CHECK_MSG(client.display != nullptr, "wl_display_connect failed");
+        if (client.display == nullptr) {
+            return;
+        }
+        client.registry = wl_display_get_registry(client.display);
+        CHECK_MSG(client.registry != nullptr, "wl_display_get_registry failed");
+        if (client.registry != nullptr) {
+            wl_registry_add_listener(client.registry, &registry_listener(), &client);
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0, "initial roundtrip failed");
+        CHECK_MSG(client.compositor != nullptr, "wl_compositor global missing");
+        CHECK_MSG(client.shm != nullptr, "wl_shm global missing");
+        CHECK_MSG(client.wm_base != nullptr, "xdg_wm_base global missing");
+        if (client.compositor == nullptr || client.shm == nullptr ||
+            client.wm_base == nullptr) {
+            return;
+        }
+        xdg_wm_base_add_listener(client.wm_base, &wm_base_listener_instance(), &client);
+
+        const int32_t width = 64;
+        const int32_t height = 48;
+        ShmBuffer shm;
+        CHECK_MSG(create_shm_buffer(temp, client.shm, width, height, &shm),
+                  "failed to create shm buffer");
+        if (shm.buffer == nullptr) {
+            return;
+        }
+
+        auto create_toplevel = [&](ToplevelState& state) -> bool {
+            state = ToplevelState{};
+            state.surface = wl_compositor_create_surface(client.compositor);
+            if (state.surface == nullptr) {
+                return false;
+            }
+            wl_surface_add_listener(state.surface, &surface_listener(), nullptr);
+            state.xdg_surface =
+                xdg_wm_base_get_xdg_surface(client.wm_base, state.surface);
+            if (state.xdg_surface == nullptr) {
+                return false;
+            }
+            xdg_surface_add_listener(state.xdg_surface,
+                                     &xdg_surface_listener_instance(), &state);
+            state.xdg_toplevel = xdg_surface_get_toplevel(state.xdg_surface);
+            if (state.xdg_toplevel == nullptr) {
+                return false;
+            }
+            xdg_toplevel_add_listener(state.xdg_toplevel,
+                                      &xdg_toplevel_listener_instance(), &state);
+            return true;
+        };
+
+        auto receive_initial_configure = [&](ToplevelState& state,
+                                             const char* what) -> bool {
+            wl_surface_commit(state.surface);
+            const bool ok = client_wait(
+                client.display,
+                [&]() {
+                    return state.configure_count > 0 &&
+                           state.surface_configure_count > 0;
+                },
+                what);
+            CHECK_MSG(ok, std::string("timeout waiting for ") + what);
+            if (!ok) {
+                return false;
+            }
+            CHECK_MSG(state.configured, "toplevel must be marked configured");
+            CHECK_MSG(state.configure_count == 1,
+                      "initial commit must produce exactly one toplevel configure");
+            CHECK_MSG(state.surface_configure_count == 1,
+                      "initial commit must produce exactly one xdg_surface configure");
+            CHECK_MSG(state.configure_serial != 0, "configure serial must be nonzero");
+            xdg_surface_ack_configure(state.xdg_surface, state.configure_serial);
+            return true;
+        };
+
+        ToplevelState first;
+        CHECK_MSG(create_toplevel(first), "failed to create first xdg toplevel");
+        if (first.xdg_toplevel == nullptr) {
+            return;
+        }
+        if (!receive_initial_configure(first, "first toplevel configure")) {
+            return;
+        }
+
+        size_t mark = event_count(harness);
+        wl_surface_attach(first.surface, shm.buffer, 0, 0);
+        wl_surface_damage(first.surface, 0, 0, width, height);
+        wl_surface_commit(first.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after first map commit failed");
+        auto map_ev = wait_new_event(harness, mark, WM_EVENT_SURFACE_MAP, {},
+                                     "first surface map event");
+        if (!map_ev.has_value()) {
+            return;
+        }
+        CHECK_MSG(map_ev->id != 0, "map event surface id must be nonzero");
+        CHECK_MSG(map_ev->has_payload, "map event missing WmSurfaceEvent payload");
+        CHECK_MSG(map_ev->has_payload && map_ev->payload.surface_id == map_ev->id,
+                  "map payload surface_id mismatch");
+        CHECK_MSG(map_ev->has_payload && map_ev->payload.parent_id == 0,
+                  "toplevel map payload parent_id must be 0");
+        const uint64_t first_id = map_ev->id;
+        CHECK_MSG(count_events_from(harness, mark, WM_EVENT_SURFACE_MAP, first_id) == 1,
+                  "map commit must emit exactly one map event");
+        CHECK_MSG(first.configure_count == 1 &&
+                      first.surface_configure_count == 1,
+                  "buffer commit must not schedule another initial configure");
+
+        auto probe = find_map_probe(harness, first_id);
+        CHECK_MSG(probe.has_value(), "missing surface info probe for mapped toplevel");
+        if (probe.has_value()) {
+            CHECK_MSG(probe->ok, "mapped toplevel surface must resolve via surface_info");
+            CHECK_MSG(probe->null_rejected, "surface_info must reject null info pointer");
+            CHECK_MSG(probe->info.id == first_id, "surface_info id mismatch");
+            CHECK_MSG(probe->info.parent_id == 0, "toplevel surface_info parent_id must be 0");
+            CHECK_MSG(probe->info.x == 0 && probe->info.y == 0,
+                      "toplevel surface_info offset must be 0,0");
+        }
+
+        mark = event_count(harness);
+        wl_surface_attach(first.surface, nullptr, 0, 0);
+        wl_surface_commit(first.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after null-buffer unmap commit failed");
+        auto unmap_ev = wait_new_event(
+            harness, mark, WM_EVENT_SURFACE_UNMAP,
+            [&](uint64_t id) { return id == first_id; }, "first surface unmap event");
+        if (!unmap_ev.has_value()) {
+            return;
+        }
+        CHECK_MSG(unmap_ev->has_payload, "unmap event missing WmSurfaceEvent payload");
+        CHECK_MSG(unmap_ev->has_payload && unmap_ev->payload.surface_id == first_id,
+                  "unmap payload surface_id mismatch");
+        CHECK_MSG(unmap_ev->has_payload && unmap_ev->payload.parent_id == 0,
+                  "toplevel unmap payload parent_id must be 0");
+        CHECK_MSG(count_events_from(harness, mark, WM_EVENT_SURFACE_UNMAP, first_id) == 1,
+                  "null-buffer commit must emit exactly one unmap event");
+
+        mark = event_count(harness);
+        xdg_toplevel_destroy(first.xdg_toplevel);
+        first.xdg_toplevel = nullptr;
+        xdg_surface_destroy(first.xdg_surface);
+        first.xdg_surface = nullptr;
+        wl_surface_destroy(first.surface);
+        first.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after first toplevel destroy failed");
+        auto destroy_ev = wait_new_event(
+            harness, mark, WM_EVENT_SURFACE_DESTROY,
+            [&](uint64_t id) { return id == first_id; }, "first surface destroy event");
+        if (!destroy_ev.has_value()) {
+            return;
+        }
+        CHECK_MSG(destroy_ev->has_payload, "destroy event missing WmSurfaceEvent payload");
+        CHECK_MSG(destroy_ev->has_payload &&
+                      destroy_ev->payload.surface_id == first_id,
+                  "destroy payload surface_id mismatch");
+        CHECK_MSG(destroy_ev->has_payload && destroy_ev->payload.parent_id == 0,
+                  "toplevel destroy payload parent_id must be 0");
+        CHECK_MSG(
+            count_events_from(harness, mark, WM_EVENT_SURFACE_DESTROY, first_id) == 1,
+            "xdg_shell must not duplicate WM_EVENT_SURFACE_DESTROY");
+        CHECK_MSG(count_events_from(harness, mark, WM_EVENT_SURFACE_UNMAP, first_id) == 0,
+                  "destroying an unmapped toplevel must not emit unmap");
+
+        ToplevelState second;
+        CHECK_MSG(create_toplevel(second), "failed to create second xdg toplevel");
+        if (second.xdg_toplevel == nullptr) {
+            return;
+        }
+        if (!receive_initial_configure(second, "second toplevel configure")) {
+            return;
+        }
+        mark = event_count(harness);
+        wl_surface_attach(second.surface, shm.buffer, 0, 0);
+        wl_surface_damage(second.surface, 0, 0, width, height);
+        wl_surface_commit(second.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after second map commit failed");
+        auto second_map = wait_new_event(
+            harness, mark, WM_EVENT_SURFACE_MAP,
+            [&](uint64_t id) { return id != first_id; }, "second surface map event");
+        if (!second_map.has_value()) {
+            return;
+        }
+        const uint64_t second_id = second_map->id;
+        CHECK_MSG(second_id != 0 && second_id != first_id,
+                  "second toplevel surface id must be fresh");
+        CHECK_MSG(second_map->has_payload &&
+                      second_map->payload.surface_id == second_id &&
+                      second_map->payload.parent_id == 0,
+                  "second map payload mismatch");
+        auto second_probe = find_map_probe(harness, second_id);
+        CHECK_MSG(second_probe.has_value() && second_probe->ok &&
+                      second_probe->info.id == second_id &&
+                      second_probe->info.parent_id == 0,
+                  "second mapped toplevel surface_info mismatch");
+
+        mark = event_count(harness);
+        xdg_toplevel_destroy(second.xdg_toplevel);
+        second.xdg_toplevel = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after destroying mapped toplevel failed");
+        auto mapped_unmap = wait_new_event(
+            harness, mark, WM_EVENT_SURFACE_UNMAP,
+            [&](uint64_t id) { return id == second_id; },
+            "mapped toplevel destroy unmap event");
+        if (!mapped_unmap.has_value()) {
+            return;
+        }
+        CHECK_MSG(mapped_unmap->has_payload &&
+                      mapped_unmap->payload.surface_id == second_id &&
+                      mapped_unmap->payload.parent_id == 0,
+                  "mapped toplevel destroy unmap payload mismatch");
+        xdg_surface_destroy(second.xdg_surface);
+        second.xdg_surface = nullptr;
+        wl_surface_destroy(second.surface);
+        second.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after second surface destroy failed");
+        auto second_destroy = wait_new_event(
+            harness, mark, WM_EVENT_SURFACE_DESTROY,
+            [&](uint64_t id) { return id == second_id; },
+            "second surface destroy event");
+        if (!second_destroy.has_value()) {
+            return;
+        }
+        CHECK_MSG(second_destroy->has_payload &&
+                      second_destroy->payload.surface_id == second_id &&
+                      second_destroy->payload.parent_id == 0,
+                  "second destroy payload mismatch");
+        CHECK_MSG(
+            count_events_from(harness, mark, WM_EVENT_SURFACE_DESTROY, second_id) == 1,
+            "toplevel destroy must emit exactly one surface destroy event");
+    }
+
+    runner.stop();
+    CHECK_MSG(runner.rc == 0,
+              "wlr_bridge_run must return 0 after terminate, got " +
+                  std::to_string(runner.rc));
+}
+
+} // namespace
+
+int main() {
+    test_xdg_shell_toplevel_lifecycle();
+
+    if (g_failures != 0) {
+        std::cerr << g_failures << " check(s) failed\n";
+        return 1;
+    }
+    std::cout << "all xdg_shell tests passed\n";
+    return 0;
+}

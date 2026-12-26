@@ -108,6 +108,7 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 	}
 	wl_list_init(&bridge->outputs);
 	wl_list_init(&bridge->surfaces);
+	wl_list_init(&bridge->toplevels);
 	wl_list_init(&bridge->seat_devices);
 	wm_id_table_init(&bridge->output_ids);
 	wm_id_table_init(&bridge->surface_ids);
@@ -136,6 +137,10 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 		return NULL;
 	}
 	if (!wm_bridge_surface_init(bridge)) {
+		wlr_bridge_destroy(bridge);
+		return NULL;
+	}
+	if (!wm_bridge_xdg_shell_init(bridge)) {
 		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
@@ -328,6 +333,7 @@ void wlr_bridge_destroy(WlrBridge *bridge) {
 	bridge->event_fn = NULL;
 	bridge->userdata = NULL;
 
+	wm_bridge_xdg_shell_finish(bridge);
 	wm_bridge_surface_finish(bridge);
 	if (bridge->display != NULL) {
 		wl_display_destroy_clients(bridge->display);

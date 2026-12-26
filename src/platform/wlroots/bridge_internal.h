@@ -48,6 +48,8 @@ struct xkb_context;
 struct xkb_keymap;
 struct wlr_keyboard;
 struct wlr_surface;
+struct wlr_xdg_shell;
+struct wlr_xdg_toplevel;
 struct wlr_cursor;
 struct wlr_xcursor_manager;
 struct wlr_cursor_shape_manager_v1;
@@ -79,6 +81,18 @@ typedef struct WmBridgeSurface {
 	struct wl_listener commit;
 	struct wl_listener destroy;
 } WmBridgeSurface;
+
+typedef struct WmBridgeToplevel {
+	struct wl_list link;
+	WlrBridge *bridge;
+	struct wlr_xdg_toplevel *toplevel;
+	struct wlr_surface *surface;
+	uint64_t surface_id;
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+} WmBridgeToplevel;
 
 typedef struct WmBridgeOutput {
 	struct wl_list link;
@@ -135,6 +149,9 @@ struct WlrBridge {
 	struct wl_list outputs;
 	struct wl_list surfaces;
 	struct wl_listener new_surface;
+	struct wlr_xdg_shell *xdg_shell;
+	struct wl_listener new_toplevel;
+	struct wl_list toplevels;
 	struct wl_event_source *key_repeat_timer;
 	struct wlr_keyboard *key_repeat_keyboard;
 	uint32_t key_repeat_keycode;
@@ -173,6 +190,11 @@ struct wlr_surface *wm_bridge_surface_from_id(WlrBridge *bridge,
 	uint64_t surface_id);
 uint64_t wm_bridge_surface_id_for(WlrBridge *bridge,
 	struct wlr_surface *surface);
+
+bool wm_bridge_xdg_shell_init(WlrBridge *bridge);
+void wm_bridge_xdg_shell_finish(WlrBridge *bridge);
+struct wlr_xdg_toplevel *wm_bridge_toplevel_from_id(WlrBridge *bridge,
+	uint64_t toplevel_id);
 
 bool wm_bridge_cursor_init(WlrBridge *bridge);
 void wm_bridge_cursor_finish(WlrBridge *bridge);
