@@ -5,6 +5,8 @@
 #include <string>
 #include <string_view>
 
+#include "wm/config/modules.hpp"
+
 namespace wm {
 
 namespace {
@@ -268,6 +270,55 @@ void validate_ipc(const toml::table& root, Config& out, std::vector<ConfigError>
     } else if (ipc->get("enabled") != nullptr) {
         out.ipc.enabled = defaults.enabled;
     }
+}
+
+namespace {
+
+void check_feature(const toml::table& root, const char* section, const char* field, bool enabled,
+                   Feature feature, const char* module_name, std::vector<ConfigError>& errors) {
+    if (!enabled || module_available(feature)) {
+        return;
+    }
+    ConfigError error;
+    error.key = std::string(section) + "." + field;
+    error.message = std::string("module ") + module_name + " is not compiled in";
+    const toml::node* sec_node = root.get(section);
+    if (sec_node != nullptr && sec_node->is_table()) {
+        const toml::node* node = sec_node->as_table()->get(field);
+        if (node != nullptr) {
+            const toml::source_position pos = node->source().begin;
+            error.line = static_cast<int>(pos.line);
+            error.column = static_cast<int>(pos.column);
+        }
+    }
+    errors.push_back(std::move(error));
+}
+
+} // namespace
+
+void validate_modules(const toml::table& root, const Config& cfg,
+                      std::vector<ConfigError>& errors) {
+    const std::string& layout = cfg.layout.default_layout;
+    if (layout == "bsp") {
+        check_feature(root, "layout", "default", true, Feature::LayoutBsp, "MOD_LAYOUT_BSP",
+                      errors);
+    } else if (layout == "canvas") {
+        check_feature(root, "layout", "default", true, Feature::LayoutCanvas, "MOD_LAYOUT_CANVAS",
+                      errors);
+    } else if (layout == "monocle") {
+        check_feature(root, "layout", "default", true, Feature::LayoutMonocle,
+                      "MOD_LAYOUT_MONOCLE", errors);
+    }
+    check_feature(root, "animation", "enabled", cfg.animation.enabled, Feature::Animations,
+                  "MOD_ANIMATIONS", errors);
+    check_feature(root, "render", "rounding", cfg.render.rounding, Feature::Rounding, "MOD_ROUNDING",
+                  errors);
+    check_feature(root, "render", "gradient_border", cfg.render.gradient_border,
+                  Feature::GradientBorder, "MOD_GRADIENT_BORDER", errors);
+    check_feature(root, "render", "shadows", cfg.render.shadows, Feature::Shadows, "MOD_SHADOWS",
+                  errors);
+    check_feature(root, "render", "blur", cfg.render.blur, Feature::Blur, "MOD_BLUR", errors);
+    check_feature(root, "ipc", "enabled", cfg.ipc.enabled, Feature::Ipc, "MOD_IPC", errors);
 }
 
 } // namespace wm
