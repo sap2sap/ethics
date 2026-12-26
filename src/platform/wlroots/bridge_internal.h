@@ -45,6 +45,7 @@ struct wlr_seat;
 struct wlr_input_device;
 struct xkb_context;
 struct xkb_keymap;
+struct wlr_keyboard;
 
 typedef struct WmIdTable {
 	void **values;
@@ -91,6 +92,12 @@ struct WlrBridge {
 	struct wl_listener new_input;
 	struct wl_list seat_devices;
 	struct wl_list outputs;
+	struct wl_event_source *key_repeat_timer;
+	struct wlr_keyboard *key_repeat_keyboard;
+	uint32_t key_repeat_keycode;
+	uint32_t key_repeat_keysym;
+	uint32_t key_repeat_modifiers;
+	bool key_repeat_active;
 	WmIdTable output_ids;
 	struct wl_event_source *headless_idle;
 	struct wlr_backend *headless_backend;

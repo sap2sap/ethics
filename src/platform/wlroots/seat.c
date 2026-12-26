@@ -13,6 +13,9 @@
 
 #include "wm/util/log_c.h"
 
+#define WM_BRIDGE_KEY_REPEAT_RATE_HZ 25
+#define WM_BRIDGE_KEY_REPEAT_DELAY_MS 600
+
 typedef struct WmBridgeSeatDevice {
 	struct wl_list link;
 	WlrBridge *bridge;
@@ -31,6 +34,115 @@ static uint32_t wm_bridge_monotonic_msec(void) {
 	}
 	return (uint32_t)((uint64_t)ts.tv_sec * 1000u +
 		(uint64_t)ts.tv_nsec / 1000000u);
+}
+
+static int wm_bridge_seat_repeat_interval_msec(int32_t rate_hz) {
+	if (rate_hz <= 0) {
+		return 0;
+	}
+	int interval = (int)(1000 / rate_hz);
+	return interval > 0 ? interval : 1;
+}
+
+static void wm_bridge_seat_repeat_stop(WlrBridge *bridge) {
+	if (bridge == NULL) {
+		return;
+	}
+	bridge->key_repeat_active = false;
+	bridge->key_repeat_keyboard = NULL;
+	bridge->key_repeat_keycode = 0;
+	bridge->key_repeat_keysym = 0;
+	bridge->key_repeat_modifiers = 0;
+	if (bridge->key_repeat_timer != NULL) {
+		wl_event_source_timer_update(bridge->key_repeat_timer, 0);
+	}
+}
+
+static void wm_bridge_seat_repeat_destroy(WlrBridge *bridge) {
+	if (bridge == NULL) {
+		return;
+	}
+	wm_bridge_seat_repeat_stop(bridge);
+	if (bridge->key_repeat_timer != NULL) {
+		wl_event_source_remove(bridge->key_repeat_timer);
+		bridge->key_repeat_timer = NULL;
+	}
+}
+
+static int wm_bridge_seat_repeat_timer_cb(void *data) {
+	WlrBridge *bridge = data;
+	if (bridge == NULL || !bridge->key_repeat_active) {
+		return 0;
+	}
+	struct wlr_keyboard *keyboard = bridge->key_repeat_keyboard;
+	if (keyboard == NULL || bridge->seat == NULL ||
+			bridge->key_repeat_timer == NULL) {
+		wm_bridge_seat_repeat_stop(bridge);
+		return 0;
+	}
+	int interval = wm_bridge_seat_repeat_interval_msec(
+		keyboard->repeat_info.rate);
+	if (interval <= 0) {
+		wm_bridge_seat_repeat_stop(bridge);
+		return 0;
+	}
+	if (wl_event_source_timer_update(bridge->key_repeat_timer,
+			interval) != 0) {
+		wm_log_c(WM_LOG_C_ERROR, "seat",
+			"failed to re-arm key repeat timer");
+		wm_bridge_seat_repeat_stop(bridge);
+		return 0;
+	}
+	WmKeyEvent key_event = {0};
+	key_event.time_msec = wm_bridge_monotonic_msec();
+	key_event.keycode = bridge->key_repeat_keycode;
+	key_event.keysym = bridge->key_repeat_keysym;
+	key_event.modifiers = bridge->key_repeat_modifiers;
+	key_event.pressed = true;
+	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_KEY, 0, key_event);
+	return 0;
+}
+
+static void wm_bridge_seat_repeat_arm(WlrBridge *bridge,
+		struct wlr_keyboard *keyboard,
+		const WmKeyEvent *key_event) {
+	if (bridge == NULL || keyboard == NULL || key_event == NULL) {
+		return;
+	}
+	if (wm_bridge_seat_repeat_interval_msec(
+			keyboard->repeat_info.rate) <= 0) {
+		wm_bridge_seat_repeat_stop(bridge);
+		return;
+	}
+	int delay = keyboard->repeat_info.delay > 0
+		? keyboard->repeat_info.delay
+		: 1;
+	if (bridge->key_repeat_timer == NULL) {
+		if (bridge->event_loop == NULL) {
+			wm_log_c(WM_LOG_C_ERROR, "seat",
+				"key repeat requires event loop");
+			return;
+		}
+		bridge->key_repeat_timer = wl_event_loop_add_timer(
+			bridge->event_loop, wm_bridge_seat_repeat_timer_cb,
+			bridge);
+		if (bridge->key_repeat_timer == NULL) {
+			wm_log_c(WM_LOG_C_ERROR, "seat",
+				"failed to add key repeat timer");
+			return;
+		}
+	}
+	bridge->key_repeat_keyboard = keyboard;
+	bridge->key_repeat_keycode = key_event->keycode;
+	bridge->key_repeat_keysym = key_event->keysym;
+	bridge->key_repeat_modifiers = key_event->modifiers;
+	bridge->key_repeat_active = true;
+	if (wl_event_source_timer_update(bridge->key_repeat_timer,
+			delay) != 0) {
+		wm_log_c(WM_LOG_C_ERROR, "seat",
+			"failed to arm key repeat timer");
+		wm_bridge_seat_repeat_stop(bridge);
+	}
 }
 
 static void wm_bridge_seat_detach_keyboard_listeners(
@@ -61,6 +173,11 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_keyboard_key) {
 	}
 	key_event.modifiers = wlr_keyboard_get_modifiers(keyboard);
 	key_event.pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+	if (key_event.pressed) {
+		wm_bridge_seat_repeat_arm(entry->bridge, keyboard, &key_event);
+	} else {
+		wm_bridge_seat_repeat_stop(entry->bridge);
+	}
 	WM_BRIDGE_EMIT_POD(entry->bridge, WM_EVENT_KEY, 0, key_event);
 }
 
@@ -103,6 +220,10 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_seat_device_destroy) {
 		return;
 	}
 	WlrBridge *bridge = entry->bridge;
+	if (bridge != NULL && entry->keyboard != NULL &&
+			bridge->key_repeat_keyboard == entry->keyboard) {
+		wm_bridge_seat_repeat_stop(bridge);
+	}
 	wm_bridge_seat_detach_keyboard_listeners(entry);
 	if (bridge != NULL && bridge->seat != NULL &&
 			entry->device != NULL &&
@@ -156,6 +277,9 @@ void wm_bridge_seat_attach_device(WlrBridge *bridge,
 			}
 		}
 		if (keyboard != NULL) {
+			wlr_keyboard_set_repeat_info(keyboard,
+				WM_BRIDGE_KEY_REPEAT_RATE_HZ,
+				WM_BRIDGE_KEY_REPEAT_DELAY_MS);
 			wlr_seat_set_keyboard(bridge->seat, keyboard);
 		}
 		wm_bridge_seat_attach_keyboard_listeners(entry);
@@ -205,6 +329,7 @@ void wm_bridge_seat_finish(WlrBridge *bridge) {
 	if (bridge == NULL) {
 		return;
 	}
+	wm_bridge_seat_repeat_destroy(bridge);
 	if (bridge->seat != NULL) {
 		WmBridgeSeatDevice *entry = NULL;
 		WmBridgeSeatDevice *tmp = NULL;
