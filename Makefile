@@ -52,7 +52,7 @@ CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(MOD_DEFINES) $(SAN_FLAGS) $(
 LDFLAGS := $(SAN_FLAGS)
 LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 
-CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp
+CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp
 INPUT_CPP_SOURCES ?=
 RENDER_BASE_CPP_SOURCES ?=
 WLR_BRIDGE_BASE_C_SOURCES ?=
