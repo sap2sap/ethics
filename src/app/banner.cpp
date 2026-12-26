@@ -18,6 +18,12 @@ BannerInfo& banner_state() {
 
 } // namespace
 
+void banner_set_gl(std::string_view renderer, std::string_view version) {
+    BannerInfo& info = banner_state();
+    info.gpu = renderer.empty() ? std::string("unknown") : std::string(renderer);
+    info.gl_version = version.empty() ? std::string("unknown") : std::string(version);
+}
+
 void print_banner_head(const std::string& config_path, const std::vector<ConfigError>& errors) {
     std::fputs("ethics starting...\n", stdout);
     std::fputs("--\n", stdout);
