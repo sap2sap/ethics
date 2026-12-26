@@ -1,0 +1,44 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct WlrBridge WlrBridge;
+typedef uint64_t WmOutputId;
+typedef struct {
+    uint64_t surface_id;
+    uint32_t name, target, width, height;
+    float src_x, src_y, src_w, src_h;
+    int32_t scale;
+    uint32_t transform;
+    bool has_alpha;
+} WmTextureView;
+typedef struct { WmOutputId output; uint32_t fbo, width, height; } WmFrameTarget;
+typedef bool (*WmDrawFrameFn)(void*, const WmFrameTarget*, const WmTextureView*, size_t);
+typedef void (*WmEventFn)(void*, uint32_t, uint64_t, const void*);
+typedef enum {
+    WM_EVENT_NONE = 0,
+    WM_EVENT_OUTPUT_ADDED,
+    WM_EVENT_OUTPUT_REMOVED,
+    WM_EVENT_OUTPUT_FRAME,
+    WM_EVENT_SURFACE_MAP,
+    WM_EVENT_SURFACE_UNMAP,
+    WM_EVENT_SURFACE_DESTROY,
+    WM_EVENT_SURFACE_COMMIT,
+    WM_EVENT_KEY,
+    WM_EVENT_KEY_MODIFIERS,
+    WM_EVENT_POINTER_MOTION,
+    WM_EVENT_POINTER_BUTTON,
+    WM_EVENT_POINTER_AXIS
+} WmEventType;
+WlrBridge *wlr_bridge_create(WmEventFn, void*);
+bool wlr_bridge_start(WlrBridge*);
+bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
+int wlr_bridge_run(WlrBridge*);
+void wlr_bridge_terminate(WlrBridge*);
+void wlr_bridge_destroy(WlrBridge*);
+#ifdef __cplusplus
+}
+#endif
