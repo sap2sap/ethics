@@ -5,6 +5,7 @@
 #include "wm/util/os_release.hpp"
 
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <vector>
 
@@ -23,5 +24,7 @@ struct BannerInfo {
 
 void print_banner_head(const std::string& config_path, const std::vector<ConfigError>& errors);
 void print_banner_info();
+void print_banner_tail();
+void print_banner_fatal(std::string_view reason);
 
 } // namespace wm

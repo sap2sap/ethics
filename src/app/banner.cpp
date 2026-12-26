@@ -2,6 +2,8 @@
 
 #include "wm/util/ansi.hpp"
 #include "wm/util/error_lines.hpp"
+#include "wm/util/log.hpp"
+#include "wm/util/xdg_runtime.hpp"
 
 #include <cstdio>
 
@@ -42,6 +44,27 @@ void print_banner_info() {
     std::fprintf(stdout, "os : %s\n", info.os.c_str());
     std::fprintf(stdout, "pid : %ld\n", info.pid);
     std::fputs("--\n", stdout);
+    std::fflush(stdout);
+}
+
+void print_banner_tail() {
+    if (!xdg_runtime_dir_standard()) {
+        std::fputs("xdg_runtime_dir looks non-standart, proceeding anyways..\n", stdout);
+    }
+    std::fputs("debug stuff ::\n", stdout);
+    for (const std::string& line : log::ring_snapshot()) {
+        std::fputs(line.c_str(), stdout);
+        std::fputc('\n', stdout);
+    }
+    std::fputs("No fatal errors, here we go ;P\n", stdout);
+    std::fflush(stdout);
+}
+
+void print_banner_fatal(std::string_view reason) {
+    std::fwrite(reason.data(), 1, reason.size(), stdout);
+    if (reason.empty() || reason.back() != '\n') {
+        std::fputc('\n', stdout);
+    }
     std::fflush(stdout);
 }
 
