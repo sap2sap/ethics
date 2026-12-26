@@ -39,4 +39,29 @@ struct Config {
     IpcConfig ipc;
 };
 
+Config default_config();
+
+inline constexpr char kDefaultConfigToml[] = R"toml([layout]
+default = "bsp"
+
+[camera]
+zoom_min = 0.25
+zoom_max = 2.00
+zoom_step = 0.20
+zoom_anchor = "cursor"
+
+[animation]
+enabled = true
+duration_ms = 220
+
+[render]
+rounding = true
+shadows = true
+gradient_border = true
+blur = false
+
+[ipc]
+enabled = true
+)toml";
+
 } // namespace wm
