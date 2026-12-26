@@ -10,6 +10,7 @@
 #include <wlr/backend.h>
 #include <wlr/backend/headless.h>
 #include <wlr/backend/multi.h>
+#include <wlr/render/swapchain.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 
@@ -158,22 +159,57 @@ static void wm_bridge_handle_headless_idle(void *data) {
 		"requested %u headless output(s) at %ux%u", count, width, height);
 }
 
-static void wm_bridge_output_enable_commit(struct wlr_output *output) {
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
-	wlr_output_state_set_enabled(&state, true);
+static const char *wm_bridge_output_name(const struct wlr_output *output) {
+	return output != NULL && output->name != NULL ? output->name : "<unnamed>";
+}
+
+static bool wm_bridge_output_configure_swapchain(WmBridgeOutput *state,
+		const struct wlr_output_state *pending) {
+	if (state == NULL || state->output == NULL) {
+		return false;
+	}
+	if (!wlr_output_configure_primary_swapchain(state->output, pending,
+			&state->primary_swapchain)) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"failed to configure primary swapchain for %s",
+			wm_bridge_output_name(state->output));
+		return false;
+	}
+	wm_log_c(WM_LOG_C_DEBUG, "output",
+		"configured primary swapchain for %s",
+		wm_bridge_output_name(state->output));
+	return true;
+}
+
+static void wm_bridge_output_destroy_swapchain(WmBridgeOutput *state) {
+	if (state == NULL || state->primary_swapchain == NULL) {
+		return;
+	}
+	wlr_swapchain_destroy(state->primary_swapchain);
+	state->primary_swapchain = NULL;
+}
+
+static void wm_bridge_output_enable_commit(WmBridgeOutput *state) {
+	struct wlr_output *output = state->output;
+	struct wlr_output_state pending;
+	wlr_output_state_init(&pending);
+	wlr_output_state_set_enabled(&pending, true);
 	struct wlr_output_mode *preferred = wlr_output_preferred_mode(output);
 	if (preferred != NULL) {
-		wlr_output_state_set_mode(&state, preferred);
+		wlr_output_state_set_mode(&pending, preferred);
 	}
-	if (!wlr_output_commit_state(output, &state)) {
+	if (!wm_bridge_output_configure_swapchain(state, &pending)) {
+		wlr_output_state_finish(&pending);
+		return;
+	}
+	if (!wlr_output_commit_state(output, &pending)) {
 		wm_log_c(WM_LOG_C_ERROR, "output", "failed to enable output %s",
-			output->name != NULL ? output->name : "<unnamed>");
+			wm_bridge_output_name(output));
 	} else {
 		wm_log_c(WM_LOG_C_DEBUG, "output", "enabled output %s",
-			output->name != NULL ? output->name : "<unnamed>");
+			wm_bridge_output_name(output));
 	}
-	wlr_output_state_finish(&state);
+	wlr_output_state_finish(&pending);
 }
 
 static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
@@ -228,10 +264,22 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_output_request_state) {
 			event->output == NULL) {
 		return;
 	}
+	uint32_t geometry_changed = event->state->committed &
+		(WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE);
+	if (geometry_changed != 0 &&
+			!wm_bridge_output_configure_swapchain(state, event->state)) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"not applying requested state on %s: swapchain configure failed",
+			wm_bridge_output_name(event->output));
+		return;
+	}
 	if (!wlr_output_commit_state(event->output, event->state)) {
 		wm_log_c(WM_LOG_C_WARN, "output",
 			"failed to apply requested state on %s",
-			event->output->name != NULL ? event->output->name : "<unnamed>");
+			wm_bridge_output_name(event->output));
+		if (geometry_changed != 0) {
+			wm_bridge_output_configure_swapchain(state, NULL);
+		}
 	}
 }
 
@@ -243,6 +291,7 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_output_destroy) {
 	wm_bridge_output_fill_event(state, &event);
 	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_OUTPUT_REMOVED, state->id, event);
 	wm_id_table_free(&bridge->output_ids, state->id);
+	wm_bridge_output_destroy_swapchain(state);
 	wm_bridge_output_detach(state);
 	free(state);
 }
@@ -297,12 +346,13 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_output) {
 		wm_log_c(WM_LOG_C_ERROR, "output",
 			"failed to add output %s to layout", name);
 		wm_id_table_free(&bridge->output_ids, state->id);
+		wm_bridge_output_destroy_swapchain(state);
 		wm_bridge_output_detach(state);
 		free(state);
 		return;
 	}
 	wm_log_c(WM_LOG_C_DEBUG, "output", "new output: %s", name);
-	wm_bridge_output_enable_commit(output);
+	wm_bridge_output_enable_commit(state);
 	WmOutputEvent event;
 	wm_bridge_output_fill_event(state, &event);
 	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_OUTPUT_ADDED, state->id, event);
@@ -354,6 +404,7 @@ void wm_bridge_output_finish(WlrBridge *bridge) {
 	WmBridgeOutput *tmp;
 	wl_list_for_each_safe(state, tmp, &bridge->outputs, link) {
 		wm_id_table_free(&bridge->output_ids, state->id);
+		wm_bridge_output_destroy_swapchain(state);
 		wm_bridge_output_detach(state);
 		free(state);
 	}

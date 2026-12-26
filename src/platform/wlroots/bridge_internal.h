@@ -39,6 +39,7 @@ struct wlr_subcompositor;
 struct wlr_data_device_manager;
 struct wlr_output;
 struct wlr_output_layout;
+struct wlr_swapchain;
 
 typedef struct WmIdTable {
 	void **values;
@@ -52,6 +53,7 @@ typedef struct WmBridgeOutput {
 	struct wl_list link;
 	WlrBridge *bridge;
 	struct wlr_output *output;
+	struct wlr_swapchain *primary_swapchain;
 	uint64_t id;
 	struct wl_listener frame;
 	struct wl_listener request_state;
