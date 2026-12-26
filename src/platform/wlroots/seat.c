@@ -4,7 +4,9 @@
 
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_seat.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "wm/util/log_c.h"
 
@@ -24,6 +26,16 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_seat_device_destroy) {
 		return;
 	}
 	WlrBridge *bridge = entry->bridge;
+	if (bridge != NULL && bridge->seat != NULL &&
+			entry->device != NULL &&
+			entry->device->type == WLR_INPUT_DEVICE_KEYBOARD) {
+		struct wlr_keyboard *keyboard =
+			wlr_keyboard_from_input_device(entry->device);
+		if (keyboard != NULL &&
+				wlr_seat_get_keyboard(bridge->seat) == keyboard) {
+			wlr_seat_set_keyboard(bridge->seat, NULL);
+		}
+	}
 	wl_list_remove(&entry->link);
 	wl_list_remove(&entry->destroy.link);
 	wl_list_init(&entry->destroy.link);
@@ -50,6 +62,25 @@ void wm_bridge_seat_attach_device(WlrBridge *bridge,
 	wl_list_insert(bridge->seat_devices.prev, &entry->link);
 	WM_LISTENER_ATTACH(&entry->destroy, &device->events.destroy,
 		wm_bridge_handle_seat_device_destroy);
+	if (device->type == WLR_INPUT_DEVICE_KEYBOARD) {
+		struct wlr_keyboard *keyboard =
+			wlr_keyboard_from_input_device(device);
+		if (keyboard != NULL && bridge->xkb_keymap != NULL) {
+			struct xkb_keymap *keymap =
+				xkb_keymap_ref(bridge->xkb_keymap);
+			if (keymap == NULL ||
+					!wlr_keyboard_set_keymap(keyboard, keymap)) {
+				wm_log_c(WM_LOG_C_ERROR, "seat",
+					"failed to set keyboard keymap");
+			}
+			if (keymap != NULL) {
+				xkb_keymap_unref(keymap);
+			}
+		}
+		if (keyboard != NULL) {
+			wlr_seat_set_keyboard(bridge->seat, keyboard);
+		}
+	}
 	wm_bridge_seat_update_capabilities(bridge);
 }
 
@@ -65,11 +96,27 @@ bool wm_bridge_seat_init(WlrBridge *bridge) {
 			"seat init requires uninitialized seat");
 		return false;
 	}
+	struct xkb_context *xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	if (xkb_context == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "seat", "failed to create xkb context");
+		return false;
+	}
+	struct xkb_keymap *xkb_keymap = xkb_keymap_new_from_names2(xkb_context,
+		NULL, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (xkb_keymap == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "seat", "failed to create default keymap");
+		xkb_context_unref(xkb_context);
+		return false;
+	}
 	struct wlr_seat *seat = wlr_seat_create(bridge->display, "seat0");
 	if (seat == NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "seat", "failed to create seat");
+		xkb_keymap_unref(xkb_keymap);
+		xkb_context_unref(xkb_context);
 		return false;
 	}
+	bridge->xkb_context = xkb_context;
+	bridge->xkb_keymap = xkb_keymap;
 	bridge->seat = seat;
 	wm_bridge_seat_update_capabilities(bridge);
 	return true;
@@ -92,6 +139,14 @@ void wm_bridge_seat_finish(WlrBridge *bridge) {
 		wl_list_init(&bridge->seat_devices);
 		wlr_seat_destroy(bridge->seat);
 		bridge->seat = NULL;
+	}
+	if (bridge->xkb_keymap != NULL) {
+		xkb_keymap_unref(bridge->xkb_keymap);
+		bridge->xkb_keymap = NULL;
+	}
+	if (bridge->xkb_context != NULL) {
+		xkb_context_unref(bridge->xkb_context);
+		bridge->xkb_context = NULL;
 	}
 }
 

@@ -43,6 +43,8 @@ struct wlr_xdg_output_manager_v1;
 struct wlr_swapchain;
 struct wlr_seat;
 struct wlr_input_device;
+struct xkb_context;
+struct xkb_keymap;
 
 typedef struct WmIdTable {
 	void **values;
@@ -83,6 +85,8 @@ struct WlrBridge {
 	struct wlr_subcompositor *subcompositor;
 	struct wlr_data_device_manager *data_device_manager;
 	struct wlr_seat *seat;
+	struct xkb_context *xkb_context;
+	struct xkb_keymap *xkb_keymap;
 	struct wl_listener new_output;
 	struct wl_listener new_input;
 	struct wl_list seat_devices;
