@@ -114,6 +114,9 @@ struct Harness {
     std::vector<SurfaceEvent> events;
     std::vector<RequestEvent> requests;
     std::vector<MapProbe> map_probes;
+    std::function<bool(WlrBridge*)> pending_action;
+    bool action_ran = false;
+    bool action_result = false;
 };
 
 bool is_surface_event(uint32_t type) {
@@ -189,28 +192,42 @@ void bridge_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
     if (h == nullptr) {
         return;
     }
-    std::lock_guard<std::mutex> lock(h->mu);
-    if (is_surface_event(type)) {
-        SurfaceEvent ev{};
-        ev.type = type;
-        ev.id = id;
-        if (payload != nullptr) {
-            ev.has_payload = true;
-            ev.payload = *static_cast<const WmSurfaceEvent*>(payload);
+    std::function<bool(WlrBridge*)> action;
+    {
+        std::lock_guard<std::mutex> lock(h->mu);
+        if (is_surface_event(type)) {
+            SurfaceEvent ev{};
+            ev.type = type;
+            ev.id = id;
+            if (payload != nullptr) {
+                ev.has_payload = true;
+                ev.payload = *static_cast<const WmSurfaceEvent*>(payload);
+            }
+            h->events.push_back(ev);
         }
-        h->events.push_back(ev);
+        if (is_toplevel_request_event(type)) {
+            h->requests.push_back(capture_request_event(type, id, payload));
+        }
+        if (type == static_cast<uint32_t>(WM_EVENT_SURFACE_MAP) && h->bridge != nullptr) {
+            MapProbe probe{};
+            probe.id = id;
+            probe.null_rejected = !wlr_bridge_surface_info(h->bridge, id, nullptr);
+            probe.ok = wlr_bridge_surface_info(h->bridge, id, &probe.info);
+            h->map_probes.push_back(probe);
+        }
+        if (h->pending_action) {
+            action = std::move(h->pending_action);
+            h->pending_action = nullptr;
+        }
+        h->cv.notify_all();
     }
-    if (is_toplevel_request_event(type)) {
-        h->requests.push_back(capture_request_event(type, id, payload));
+    if (action) {
+        const bool result = action(h->bridge);
+        std::lock_guard<std::mutex> lock(h->mu);
+        h->action_result = result;
+        h->action_ran = true;
+        h->cv.notify_all();
     }
-    if (type == static_cast<uint32_t>(WM_EVENT_SURFACE_MAP) && h->bridge != nullptr) {
-        MapProbe probe{};
-        probe.id = id;
-        probe.null_rejected = !wlr_bridge_surface_info(h->bridge, id, nullptr);
-        probe.ok = wlr_bridge_surface_info(h->bridge, id, &probe.info);
-        h->map_probes.push_back(probe);
-    }
-    h->cv.notify_all();
 }
 
 constexpr auto kWaitTimeout = std::chrono::milliseconds(5000);
@@ -228,6 +245,34 @@ bool wait_until(Harness& h, const std::function<bool()>& pred, const char* what)
 size_t event_count(Harness& h) {
     std::lock_guard<std::mutex> lock(h.mu);
     return h.events.size();
+}
+
+std::optional<bool> run_on_event_loop(Harness& h, wl_display* display,
+                                      wl_surface* trigger,
+                                      const std::function<bool(WlrBridge*)>& fn,
+                                      const char* what) {
+    {
+        std::lock_guard<std::mutex> lock(h.mu);
+        h.pending_action = fn;
+        h.action_ran = false;
+        h.action_result = false;
+    }
+    if (display == nullptr || trigger == nullptr) {
+        ++g_failures;
+        std::cerr << "FAIL missing client display or trigger surface for " << what << '\n';
+        return std::nullopt;
+    }
+    wl_surface_commit(trigger);
+    if (wl_display_flush(display) < 0 && errno != EAGAIN) {
+        ++g_failures;
+        std::cerr << "FAIL flush error triggering event-loop action for " << what << '\n';
+        return std::nullopt;
+    }
+    if (!wait_until(h, [&]() { return h.action_ran; }, what)) {
+        return std::nullopt;
+    }
+    std::lock_guard<std::mutex> lock(h.mu);
+    return h.action_result;
 }
 
 std::optional<SurfaceEvent> wait_new_event(
@@ -355,6 +400,10 @@ struct ToplevelState {
     uint32_t configure_serial = 0;
     int configure_count = 0;
     int surface_configure_count = 0;
+    int close_count = 0;
+    int32_t configure_width = 0;
+    int32_t configure_height = 0;
+    std::vector<uint32_t> configure_states;
 };
 
 void xdg_surface_handle_configure(void* data, xdg_surface*, uint32_t serial) {
@@ -374,17 +423,31 @@ const xdg_surface_listener& xdg_surface_listener_instance() {
     return listener;
 }
 
-void xdg_toplevel_handle_configure(void* data, xdg_toplevel*, int32_t, int32_t,
-                                   wl_array*) {
+void xdg_toplevel_handle_configure(void* data, xdg_toplevel*, int32_t width,
+                                   int32_t height, wl_array* states) {
     auto* state = static_cast<ToplevelState*>(data);
     if (state == nullptr) {
         return;
     }
     state->configured = true;
     state->configure_count++;
+    state->configure_width = width;
+    state->configure_height = height;
+    state->configure_states.clear();
+    if (states != nullptr && states->data != nullptr) {
+        const size_t count = states->size / sizeof(uint32_t);
+        const auto* flags = static_cast<const uint32_t*>(states->data);
+        state->configure_states.assign(flags, flags + count);
+    }
 }
 
-void xdg_toplevel_handle_close(void*, xdg_toplevel*) {}
+void xdg_toplevel_handle_close(void* data, xdg_toplevel*) {
+    auto* state = static_cast<ToplevelState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->close_count++;
+}
 void xdg_toplevel_handle_configure_bounds(void*, xdg_toplevel*, int32_t, int32_t) {}
 void xdg_toplevel_handle_wm_capabilities(void*, xdg_toplevel*, wl_array*) {}
 
@@ -1205,11 +1268,332 @@ void test_xdg_shell_toplevel_requests() {
                   std::to_string(runner.rc));
 }
 
+bool states_contain(const std::vector<uint32_t>& states, uint32_t flag) {
+    return std::find(states.begin(), states.end(), flag) != states.end();
+}
+
+void test_xdg_shell_toplevel_configure_close() {
+    TempDir temp("configure");
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    EnvGuard wayland_socket("WAYLAND_SOCKET");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+    ::setenv("ETHICS_HEADLESS_OUTPUTS", "1", 1);
+    ::setenv("ETHICS_HEADLESS_SIZE", "640x480", 1);
+    ::unsetenv("WAYLAND_DISPLAY");
+    ::unsetenv("WAYLAND_SOCKET");
+
+    const std::string socket_name =
+        "ethics-xdg-cfg-test-" + std::to_string(static_cast<long long>(::getpid()));
+
+    CHECK_MSG(!wlr_bridge_toplevel_configure(nullptr, 1, 400, 300, true, true),
+              "configure must reject null bridge");
+    CHECK_MSG(!wlr_bridge_toplevel_close(nullptr, 1),
+              "close must reject null bridge");
+
+    Harness harness;
+    BridgeRunner runner;
+    CHECK_MSG(runner.start(harness, socket_name),
+              "failed to start headless bridge for configure test");
+    if (runner.bridge == nullptr) {
+        return;
+    }
+
+    {
+        Client client;
+        client.display = wl_display_connect(socket_name.c_str());
+        CHECK_MSG(client.display != nullptr, "configure test wl_display_connect failed");
+        if (client.display == nullptr) {
+            return;
+        }
+        client.registry = wl_display_get_registry(client.display);
+        CHECK_MSG(client.registry != nullptr,
+                  "configure test wl_display_get_registry failed");
+        if (client.registry != nullptr) {
+            wl_registry_add_listener(client.registry, &registry_listener(), &client);
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "configure test initial roundtrip failed");
+        CHECK_MSG(client.compositor != nullptr, "wl_compositor global missing");
+        CHECK_MSG(client.shm != nullptr, "wl_shm global missing");
+        CHECK_MSG(client.wm_base != nullptr, "xdg_wm_base global missing");
+        if (client.compositor == nullptr || client.shm == nullptr ||
+            client.wm_base == nullptr) {
+            return;
+        }
+        xdg_wm_base_add_listener(client.wm_base, &wm_base_listener_instance(), &client);
+
+        wl_surface* trigger = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(trigger != nullptr, "failed to create event-loop trigger surface");
+        if (trigger == nullptr) {
+            return;
+        }
+
+        bool invalid_cfg_zero = false;
+        bool invalid_cfg_unknown = false;
+        bool invalid_cfg_max = false;
+        bool invalid_close_zero = false;
+        bool invalid_close_unknown = false;
+        bool invalid_close_max = false;
+        const auto invalid_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                invalid_cfg_zero =
+                    !wlr_bridge_toplevel_configure(bridge, 0, 400, 300, true, true);
+                invalid_cfg_unknown = !wlr_bridge_toplevel_configure(
+                    bridge, 0xdeadbeefULL, 400, 300, true, true);
+                invalid_cfg_max = !wlr_bridge_toplevel_configure(
+                    bridge, UINT64_MAX, 400, 300, true, true);
+                invalid_close_zero = !wlr_bridge_toplevel_close(bridge, 0);
+                invalid_close_unknown =
+                    !wlr_bridge_toplevel_close(bridge, 0xdeadbeefULL);
+                invalid_close_max = !wlr_bridge_toplevel_close(bridge, UINT64_MAX);
+                return true;
+            },
+            "invalid id configure/close checks on event loop");
+        CHECK_MSG(invalid_ran.has_value(),
+                  "failed to run invalid id checks on event-loop thread");
+        CHECK_MSG(invalid_cfg_zero, "configure must reject id 0");
+        CHECK_MSG(invalid_cfg_unknown, "configure must reject unknown id");
+        CHECK_MSG(invalid_cfg_max, "configure must reject UINT64_MAX id");
+        CHECK_MSG(invalid_close_zero, "close must reject id 0");
+        CHECK_MSG(invalid_close_unknown, "close must reject unknown id");
+        CHECK_MSG(invalid_close_max, "close must reject UINT64_MAX id");
+
+        const int32_t width = 64;
+        const int32_t height = 48;
+        ShmBuffer shm;
+        CHECK_MSG(create_shm_buffer(temp, client.shm, width, height, &shm),
+                  "failed to create shm buffer for configure test");
+        if (shm.buffer == nullptr) {
+            return;
+        }
+
+        ToplevelState toplevel;
+        toplevel.surface = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(toplevel.surface != nullptr, "failed to create configure test surface");
+        if (toplevel.surface == nullptr) {
+            return;
+        }
+        wl_surface_add_listener(toplevel.surface, &surface_listener(), nullptr);
+        toplevel.xdg_surface =
+            xdg_wm_base_get_xdg_surface(client.wm_base, toplevel.surface);
+        CHECK_MSG(toplevel.xdg_surface != nullptr,
+                  "failed to create configure test xdg_surface");
+        if (toplevel.xdg_surface == nullptr) {
+            return;
+        }
+        xdg_surface_add_listener(toplevel.xdg_surface, &xdg_surface_listener_instance(),
+                                 &toplevel);
+        toplevel.xdg_toplevel = xdg_surface_get_toplevel(toplevel.xdg_surface);
+        CHECK_MSG(toplevel.xdg_toplevel != nullptr,
+                  "failed to create configure test toplevel");
+        if (toplevel.xdg_toplevel == nullptr) {
+            return;
+        }
+        xdg_toplevel_add_listener(toplevel.xdg_toplevel,
+                                  &xdg_toplevel_listener_instance(), &toplevel);
+
+        wl_surface_commit(toplevel.surface);
+        const bool initial_configured = client_wait(
+            client.display,
+            [&]() {
+                return toplevel.configure_count > 0 &&
+                       toplevel.surface_configure_count > 0;
+            },
+            "initial configure for configure test toplevel");
+        CHECK_MSG(initial_configured,
+                  "timeout waiting for initial configure test configure");
+        if (!initial_configured) {
+            return;
+        }
+        CHECK_MSG(toplevel.configure_serial != 0,
+                  "initial configure serial must be nonzero");
+        xdg_surface_ack_configure(toplevel.xdg_surface, toplevel.configure_serial);
+
+        size_t mark = event_count(harness);
+        wl_surface_attach(toplevel.surface, shm.buffer, 0, 0);
+        wl_surface_damage(toplevel.surface, 0, 0, width, height);
+        wl_surface_commit(toplevel.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after configure test map commit failed");
+        auto map_ev = wait_new_event(harness, mark, WM_EVENT_SURFACE_MAP, {},
+                                     "configure test surface map event");
+        if (!map_ev.has_value()) {
+            return;
+        }
+        const uint64_t toplevel_id = map_ev->id;
+        CHECK_MSG(toplevel_id != 0, "configure test toplevel id must be nonzero");
+
+        int prev_cfg = toplevel.configure_count;
+        int prev_scfg = toplevel.surface_configure_count;
+        const auto cfg_result = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_toplevel_configure(bridge, toplevel_id, 400, 300,
+                                                     true, true);
+            },
+            "configure 400x300 activated tiled on event loop");
+        CHECK_MSG(cfg_result.has_value(), "configure did not run on event-loop thread");
+        CHECK_MSG(cfg_result.has_value() && *cfg_result,
+                  "configure with valid toplevel id must succeed");
+        bool got = client_wait(
+            client.display,
+            [&]() {
+                return toplevel.configure_count > prev_cfg &&
+                       toplevel.surface_configure_count > prev_scfg;
+            },
+            "toplevel configure 400x300 activated tiled");
+        CHECK_MSG(got, "timeout waiting for 400x300 activated tiled configure");
+        if (got) {
+            CHECK_MSG(toplevel.configure_width == 400,
+                      "configure width must be 400, got " +
+                          std::to_string(toplevel.configure_width));
+            CHECK_MSG(toplevel.configure_height == 300,
+                      "configure height must be 300, got " +
+                          std::to_string(toplevel.configure_height));
+            const std::vector<uint32_t>& states = toplevel.configure_states;
+            CHECK_MSG(states_contain(states, XDG_TOPLEVEL_STATE_ACTIVATED),
+                      "configure states must contain activated flag");
+            CHECK_MSG(states_contain(states, XDG_TOPLEVEL_STATE_TILED_LEFT),
+                      "configure states must contain tiled_left flag");
+            CHECK_MSG(states_contain(states, XDG_TOPLEVEL_STATE_TILED_RIGHT),
+                      "configure states must contain tiled_right flag");
+            CHECK_MSG(states_contain(states, XDG_TOPLEVEL_STATE_TILED_TOP),
+                      "configure states must contain tiled_top flag");
+            CHECK_MSG(states_contain(states, XDG_TOPLEVEL_STATE_TILED_BOTTOM),
+                      "configure states must contain tiled_bottom flag");
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_MAXIMIZED),
+                      "configure states must not contain maximized flag");
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_FULLSCREEN),
+                      "configure states must not contain fullscreen flag");
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_RESIZING),
+                      "configure states must not contain resizing flag");
+            CHECK_MSG(states.size() == 5,
+                      "configure states must contain exactly activated + four tiled edges, got " +
+                          std::to_string(states.size()));
+            CHECK_MSG(toplevel.configure_serial != 0,
+                      "configure serial must be nonzero");
+            xdg_surface_ack_configure(toplevel.xdg_surface, toplevel.configure_serial);
+        }
+
+        prev_cfg = toplevel.configure_count;
+        prev_scfg = toplevel.surface_configure_count;
+        const auto cfg_zero_result = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_toplevel_configure(bridge, toplevel_id, 0, 0,
+                                                     false, false);
+            },
+            "configure 0x0 inactive untiled on event loop");
+        CHECK_MSG(cfg_zero_result.has_value(),
+                  "configure 0x0 did not run on event-loop thread");
+        CHECK_MSG(cfg_zero_result.has_value() && *cfg_zero_result,
+                  "configure 0x0 inactive untiled must succeed");
+        got = client_wait(
+            client.display,
+            [&]() {
+                return toplevel.configure_count > prev_cfg &&
+                       toplevel.surface_configure_count > prev_scfg;
+            },
+            "toplevel configure 0x0 inactive untiled");
+        CHECK_MSG(got, "timeout waiting for 0x0 inactive untiled configure");
+        if (got) {
+            CHECK_MSG(toplevel.configure_width == 0,
+                      "client-decided configure width must be 0, got " +
+                          std::to_string(toplevel.configure_width));
+            CHECK_MSG(toplevel.configure_height == 0,
+                      "client-decided configure height must be 0, got " +
+                          std::to_string(toplevel.configure_height));
+            const std::vector<uint32_t>& states = toplevel.configure_states;
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_ACTIVATED),
+                      "inactive configure must not contain activated flag");
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_TILED_LEFT),
+                      "untiled configure must not contain tiled_left flag");
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_TILED_RIGHT),
+                      "untiled configure must not contain tiled_right flag");
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_TILED_TOP),
+                      "untiled configure must not contain tiled_top flag");
+            CHECK_MSG(!states_contain(states, XDG_TOPLEVEL_STATE_TILED_BOTTOM),
+                      "untiled configure must not contain tiled_bottom flag");
+            CHECK_MSG(states.empty(),
+                      "inactive untiled configure states must be empty, got " +
+                          std::to_string(states.size()));
+            CHECK_MSG(toplevel.configure_serial != 0,
+                      "configure serial must be nonzero");
+            xdg_surface_ack_configure(toplevel.xdg_surface, toplevel.configure_serial);
+        }
+
+        const int prev_close = toplevel.close_count;
+        const auto close_result = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_toplevel_close(bridge, toplevel_id);
+            },
+            "close toplevel on event loop");
+        CHECK_MSG(close_result.has_value(), "close did not run on event-loop thread");
+        CHECK_MSG(close_result.has_value() && *close_result,
+                  "close with valid toplevel id must succeed");
+        const bool closed = client_wait(
+            client.display,
+            [&]() { return toplevel.close_count > prev_close; },
+            "toplevel close event");
+        CHECK_MSG(closed, "client did not receive xdg_toplevel.close");
+        CHECK_MSG(toplevel.close_count == prev_close + 1,
+                  "close must deliver exactly one close event");
+
+        mark = event_count(harness);
+        xdg_toplevel_destroy(toplevel.xdg_toplevel);
+        toplevel.xdg_toplevel = nullptr;
+        xdg_surface_destroy(toplevel.xdg_surface);
+        toplevel.xdg_surface = nullptr;
+        wl_surface_destroy(toplevel.surface);
+        toplevel.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after configure test toplevel destroy failed");
+        auto destroy_ev = wait_new_event(
+            harness, mark, WM_EVENT_SURFACE_DESTROY,
+            [&](uint64_t id) { return id == toplevel_id; },
+            "configure test surface destroy event");
+        CHECK_MSG(destroy_ev.has_value(), "missing configure test surface destroy event");
+
+        bool stale_cfg_rejected = false;
+        bool stale_close_rejected = false;
+        const auto stale_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                stale_cfg_rejected = !wlr_bridge_toplevel_configure(
+                    bridge, toplevel_id, 400, 300, true, true);
+                stale_close_rejected = !wlr_bridge_toplevel_close(bridge, toplevel_id);
+                return true;
+            },
+            "stale id configure/close checks on event loop");
+        CHECK_MSG(stale_ran.has_value(),
+                  "failed to run stale id checks on event-loop thread");
+        CHECK_MSG(stale_cfg_rejected,
+                  "configure must reject destroyed toplevel id (stale generation)");
+        CHECK_MSG(stale_close_rejected,
+                  "close must reject destroyed toplevel id (stale generation)");
+
+        wl_surface_destroy(trigger);
+    }
+
+    runner.stop();
+    CHECK_MSG(runner.rc == 0,
+              "wlr_bridge_run must return 0 after terminate in configure test, got " +
+                  std::to_string(runner.rc));
+}
+
 } // namespace
 
 int main() {
     test_xdg_shell_toplevel_lifecycle();
     test_xdg_shell_toplevel_requests();
+    test_xdg_shell_toplevel_configure_close();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

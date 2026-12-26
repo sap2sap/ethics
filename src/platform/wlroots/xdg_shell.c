@@ -4,6 +4,7 @@
 
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/edges.h>
 
 #include "wm/util/log_c.h"
 
@@ -331,4 +332,47 @@ struct wlr_xdg_toplevel *wm_bridge_toplevel_from_id(WlrBridge *bridge,
 		}
 	}
 	return NULL;
+}
+
+static struct wlr_xdg_toplevel *wm_bridge_live_toplevel(WlrBridge *bridge,
+		uint64_t toplevel_id) {
+	struct wlr_xdg_toplevel *toplevel =
+		wm_bridge_toplevel_from_id(bridge, toplevel_id);
+	if (toplevel == NULL || toplevel->base == NULL) {
+		return NULL;
+	}
+	if (toplevel->base->role != WLR_XDG_SURFACE_ROLE_TOPLEVEL ||
+			toplevel->base->role_resource == NULL ||
+			toplevel->base->toplevel != toplevel) {
+		return NULL;
+	}
+	return toplevel;
+}
+
+bool wlr_bridge_toplevel_configure(WlrBridge *bridge, uint64_t toplevel_id,
+		uint32_t width, uint32_t height, bool activated, bool tiled) {
+	struct wlr_xdg_toplevel *toplevel =
+		wm_bridge_live_toplevel(bridge, toplevel_id);
+	if (toplevel == NULL) {
+		return false;
+	}
+	uint32_t tiled_edges = tiled
+		? (uint32_t)(WLR_EDGE_TOP | WLR_EDGE_BOTTOM |
+			WLR_EDGE_LEFT | WLR_EDGE_RIGHT)
+		: (uint32_t)WLR_EDGE_NONE;
+	wlr_xdg_toplevel_set_size(toplevel, (int32_t)width, (int32_t)height);
+	wlr_xdg_toplevel_set_activated(toplevel, activated);
+	wlr_xdg_toplevel_set_tiled(toplevel, tiled_edges);
+	wlr_xdg_surface_schedule_configure(toplevel->base);
+	return true;
+}
+
+bool wlr_bridge_toplevel_close(WlrBridge *bridge, uint64_t toplevel_id) {
+	struct wlr_xdg_toplevel *toplevel =
+		wm_bridge_live_toplevel(bridge, toplevel_id);
+	if (toplevel == NULL) {
+		return false;
+	}
+	wlr_xdg_toplevel_send_close(toplevel);
+	return true;
 }
