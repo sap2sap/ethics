@@ -106,12 +106,17 @@ BIN := $(BUILD_DIR)/ethics
 OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(CPP_SOURCES)))
 DEPS = $(OBJECTS:.o=.d)
 
+TEST_SOURCE := tests/unit/test_config.cpp
+TEST_BIN := $(BUILD_DIR)/tests/test_config
+TEST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_SOURCE)))
+TEST_DEPS = $(TEST_OBJECTS:.o=.d)
+
 BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
 
 .PHONY: all clean test
 all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET)
 
-$(OBJECTS): $(MODULES_H)
+$(OBJECTS) $(TEST_OBJECTS): $(MODULES_H)
 
 $(BUILD_DIR):
 	$(Q)mkdir -p $@
@@ -143,9 +148,16 @@ $(BIN): $(OBJECTS)
 	$(Q)$(CXX) $(LDFLAGS) $(OBJECTS) -o $@ $(LDLIBS)
 endif
 
--include $(DEPS)
+ifneq ($(wildcard $(TEST_SOURCE)),)
+$(TEST_BIN): $(TEST_OBJECTS)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CXX) $(LDFLAGS) $(TEST_OBJECTS) -o $@ $(LDLIBS)
+endif
 
-test: all
+-include $(DEPS) $(TEST_DEPS)
+
+test: all $(TEST_BIN)
+	$(Q)./$(TEST_BIN)
 
 clean:
 	$(Q)rm -rf $(BUILD_DIR)
