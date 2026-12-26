@@ -74,7 +74,7 @@ LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/lsan.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp src/core/output.cpp
 INPUT_CPP_SOURCES ?=
 RENDER_BASE_CPP_SOURCES ?=
-WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/output.c src/platform/wlroots/renderer.c src/platform/wlroots/compositor.c src/platform/wlroots/cursor.c src/platform/wlroots/seat.c src/platform/wlroots/input.c
+WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/output.c src/platform/wlroots/renderer.c src/platform/wlroots/compositor.c src/platform/wlroots/surface.c src/platform/wlroots/cursor.c src/platform/wlroots/seat.c src/platform/wlroots/input.c
 LAYOUT_BSP_CPP_SOURCES ?=
 LAYOUT_CANVAS_CPP_SOURCES ?=
 LAYOUT_MONOCLE_CPP_SOURCES ?=
@@ -137,6 +137,9 @@ TEST_SERVER_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filt
 TEST_OUTPUT_SOURCE := tests/unit/test_output.cpp
 TEST_OUTPUT_BIN := $(BUILD_DIR)/tests/test_output
 TEST_OUTPUT_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_OUTPUT_SOURCE)))
+TEST_SURFACE_SOURCE := tests/unit/test_surface.cpp
+TEST_SURFACE_BIN := $(BUILD_DIR)/tests/test_surface
+TEST_SURFACE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_SURFACE_SOURCE)))
 TEST_PROBE_SOURCE := tests/integration/probe_globals.c
 TEST_PROBE_BIN := $(BUILD_DIR)/tests/probe_globals
 TEST_PROBE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE_SOURCE)))
@@ -146,8 +149,8 @@ TEST_PROBE_OUTPUTS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE
 FAKE_HOST_SOURCE := tests/integration/fake_host_wayland.c
 FAKE_HOST_BIN := $(BUILD_DIR)/tests/fake_host_wayland
 FAKE_HOST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(FAKE_HOST_SOURCE) $(XDG_SHELL_CODE)))
-TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
-TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN)
+TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
+TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN)
 TEST_DEPS = $(TEST_OBJECTS:.o=.d)
 TEST_STAGE5_SCRIPT := tests/integration/test_stage5.sh
 TEST_STAGE6_SCRIPT := tests/integration/test_stage6.sh
@@ -165,6 +168,7 @@ $(OBJECTS) $(TEST_OBJECTS): $(MODULES_H)
 $(OBJ_DIR)/$(TEST_PROBE_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS)
 $(OBJ_DIR)/$(TEST_PROBE_OUTPUTS_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS) -I$(BUILD_DIR)/generated
 $(OBJ_DIR)/$(TEST_PROBE_OUTPUTS_SOURCE:.c=.c.o): $(XDG_OUTPUT_HEADER)
+$(OBJ_DIR)/$(TEST_SURFACE_SOURCE:.cpp=.cpp.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS)
 $(OBJ_DIR)/$(XDG_OUTPUT_CODE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS) -I$(BUILD_DIR)/generated
 $(OBJ_DIR)/$(FAKE_HOST_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_SERVER_CFLAGS) -I$(BUILD_DIR)/generated/protocols
 $(OBJ_DIR)/$(FAKE_HOST_SOURCE:.c=.c.o): $(XDG_SHELL_SERVER_HEADER)
@@ -248,6 +252,12 @@ $(TEST_OUTPUT_BIN): $(TEST_OUTPUT_OBJECTS)
 	$(Q)$(CXX) $(LDFLAGS) $(TEST_OUTPUT_OBJECTS) -o $@ $(LDLIBS)
 endif
 
+ifneq ($(wildcard $(TEST_SURFACE_SOURCE)),)
+$(TEST_SURFACE_BIN): $(TEST_SURFACE_OBJECTS)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CXX) $(LDFLAGS) $(TEST_SURFACE_OBJECTS) -o $@ $(LDLIBS) $(WAYLAND_CLIENT_LIBS)
+endif
+
 ifneq ($(wildcard $(TEST_PROBE_SOURCE)),)
 $(TEST_PROBE_BIN): $(TEST_PROBE_OBJECTS)
 	$(Q)mkdir -p $(@D)
@@ -273,6 +283,7 @@ test: all $(TEST_BINS) $(TEST_PROBE_OUTPUTS_BIN) $(FAKE_HOST_TARGET)
 	$(Q)./$(TEST_BANNER_BIN)
 	$(Q)./$(TEST_SERVER_BIN)
 	$(Q)./$(TEST_OUTPUT_BIN)
+	$(Q)./$(TEST_SURFACE_BIN)
 	$(Q)sh $(TEST_STAGE5_SCRIPT)
 	$(Q)sh $(TEST_STAGE6_SCRIPT)
 

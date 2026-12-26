@@ -50,6 +50,12 @@ typedef struct {
     uint32_t transform;
 } WmOutputInfo;
 typedef struct { uint64_t surface_id; uint64_t parent_id; } WmSurfaceEvent;
+typedef struct {
+    uint64_t id;
+    uint64_t parent_id;
+    int32_t x;
+    int32_t y;
+} WmSurfaceInfo;
 typedef struct { uint32_t time_msec; uint32_t keycode; uint32_t keysym; uint32_t modifiers; bool pressed; } WmKeyEvent;
 typedef struct { uint32_t time_msec; uint32_t modifiers; } WmModifiersEvent;
 typedef struct { uint32_t time_msec; double x, y; double dx, dy; } WmPointerMotionEvent;
@@ -61,6 +67,7 @@ void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void 
 bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
 bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *info);
+bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id, WmSurfaceInfo *info);
 bool wlr_bridge_output_schedule_frame(WlrBridge *bridge, WmOutputId id);
 bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id, float scale);
 bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t transform);

@@ -47,6 +47,7 @@ struct wlr_input_device;
 struct xkb_context;
 struct xkb_keymap;
 struct wlr_keyboard;
+struct wlr_surface;
 struct wlr_cursor;
 struct wlr_xcursor_manager;
 struct wlr_cursor_shape_manager_v1;
@@ -69,6 +70,15 @@ typedef struct WmBridgePointerEvent {
 		WmPointerAxisEvent axis;
 	} payload;
 } WmBridgePointerEvent;
+
+typedef struct WmBridgeSurface {
+	struct wl_list link;
+	WlrBridge *bridge;
+	struct wlr_surface *surface;
+	uint64_t id;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+} WmBridgeSurface;
 
 typedef struct WmBridgeOutput {
 	struct wl_list link;
@@ -123,6 +133,8 @@ struct WlrBridge {
 	struct wl_listener new_input;
 	struct wl_list seat_devices;
 	struct wl_list outputs;
+	struct wl_list surfaces;
+	struct wl_listener new_surface;
 	struct wl_event_source *key_repeat_timer;
 	struct wlr_keyboard *key_repeat_keyboard;
 	uint32_t key_repeat_keycode;
@@ -154,6 +166,13 @@ void wm_bridge_core_finish(WlrBridge *bridge);
 
 bool wm_bridge_input_init(WlrBridge *bridge);
 void wm_bridge_input_finish(WlrBridge *bridge);
+
+bool wm_bridge_surface_init(WlrBridge *bridge);
+void wm_bridge_surface_finish(WlrBridge *bridge);
+struct wlr_surface *wm_bridge_surface_from_id(WlrBridge *bridge,
+	uint64_t surface_id);
+uint64_t wm_bridge_surface_id_for(WlrBridge *bridge,
+	struct wlr_surface *surface);
 
 bool wm_bridge_cursor_init(WlrBridge *bridge);
 void wm_bridge_cursor_finish(WlrBridge *bridge);
