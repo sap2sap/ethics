@@ -42,11 +42,16 @@ PKG_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(PKGS))
 PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
 WAYLAND_CLIENT_CFLAGS := $(shell $(PKG_CONFIG) --cflags wayland-client)
 WAYLAND_CLIENT_LIBS := $(shell $(PKG_CONFIG) --libs wayland-client)
+WAYLAND_SERVER_CFLAGS := $(shell $(PKG_CONFIG) --cflags wayland-server xkbcommon)
+WAYLAND_SERVER_LIBS := $(shell $(PKG_CONFIG) --libs wayland-server xkbcommon)
 WAYLAND_PROTOCOLS_DIR := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER ?= wayland-scanner
 XDG_OUTPUT_XML := $(WAYLAND_PROTOCOLS_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml
 XDG_OUTPUT_HEADER := $(BUILD_DIR)/generated/xdg-output-client-protocol.h
 XDG_OUTPUT_CODE := $(BUILD_DIR)/generated/xdg-output-protocol.c
+XDG_SHELL_XML := $(WAYLAND_PROTOCOLS_DIR)/stable/xdg-shell/xdg-shell.xml
+XDG_SHELL_SERVER_HEADER := $(BUILD_DIR)/generated/protocols/xdg-shell-server-protocol.h
+XDG_SHELL_CODE := $(BUILD_DIR)/generated/protocols/xdg-shell-protocol.c
 
 TOML_CPPFLAGS := -isystem third_party
 TOML_LIBS :=
@@ -131,17 +136,22 @@ TEST_PROBE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE_SOURCE)
 TEST_PROBE_OUTPUTS_SOURCE := tests/integration/probe_outputs.c
 TEST_PROBE_OUTPUTS_BIN := $(BUILD_DIR)/tests/probe_outputs
 TEST_PROBE_OUTPUTS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE_OUTPUTS_SOURCE) $(XDG_OUTPUT_CODE)))
-TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS)
+FAKE_HOST_SOURCE := tests/integration/fake_host_wayland.c
+FAKE_HOST_BIN := $(BUILD_DIR)/tests/fake_host_wayland
+FAKE_HOST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(FAKE_HOST_SOURCE) $(XDG_SHELL_CODE)))
+TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
 TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN)
 TEST_DEPS = $(TEST_OBJECTS:.o=.d)
 TEST_STAGE5_SCRIPT := tests/integration/test_stage5.sh
+TEST_STAGE6_SCRIPT := tests/integration/test_stage6.sh
 
 BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
 PROBE_TARGET = $(if $(wildcard $(TEST_PROBE_SOURCE)),$(TEST_PROBE_BIN),)
 PROBE_OUTPUTS_TARGET = $(if $(wildcard $(TEST_PROBE_OUTPUTS_SOURCE)),$(TEST_PROBE_OUTPUTS_BIN),)
+FAKE_HOST_TARGET = $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_BIN),)
 
 .PHONY: all clean test
-all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET) $(PROBE_TARGET) $(PROBE_OUTPUTS_TARGET)
+all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET) $(PROBE_TARGET) $(PROBE_OUTPUTS_TARGET) $(FAKE_HOST_TARGET)
 
 $(OBJECTS) $(TEST_OBJECTS): $(MODULES_H)
 
@@ -149,12 +159,23 @@ $(OBJ_DIR)/$(TEST_PROBE_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS)
 $(OBJ_DIR)/$(TEST_PROBE_OUTPUTS_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS) -I$(BUILD_DIR)/generated
 $(OBJ_DIR)/$(TEST_PROBE_OUTPUTS_SOURCE:.c=.c.o): $(XDG_OUTPUT_HEADER)
 $(OBJ_DIR)/$(XDG_OUTPUT_CODE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS) -I$(BUILD_DIR)/generated
+$(OBJ_DIR)/$(FAKE_HOST_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_SERVER_CFLAGS) -I$(BUILD_DIR)/generated/protocols
+$(OBJ_DIR)/$(FAKE_HOST_SOURCE:.c=.c.o): $(XDG_SHELL_SERVER_HEADER)
+$(OBJ_DIR)/$(XDG_SHELL_CODE:.c=.c.o): CPPFLAGS += $(WAYLAND_SERVER_CFLAGS) -I$(BUILD_DIR)/generated/protocols
 
 $(XDG_OUTPUT_HEADER): $(XDG_OUTPUT_XML)
 	$(Q)mkdir -p $(@D)
 	$(Q)$(WAYLAND_SCANNER) client-header $< $@
 
 $(XDG_OUTPUT_CODE): $(XDG_OUTPUT_XML)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(WAYLAND_SCANNER) private-code $< $@
+
+$(XDG_SHELL_SERVER_HEADER): $(XDG_SHELL_XML)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(WAYLAND_SCANNER) server-header $< $@
+
+$(XDG_SHELL_CODE): $(XDG_SHELL_XML)
 	$(Q)mkdir -p $(@D)
 	$(Q)$(WAYLAND_SCANNER) private-code $< $@
 
@@ -224,14 +245,21 @@ $(TEST_PROBE_OUTPUTS_BIN): $(TEST_PROBE_OUTPUTS_OBJECTS)
 	$(Q)$(CC) $(LDFLAGS) $(TEST_PROBE_OUTPUTS_OBJECTS) -o $@ $(WAYLAND_CLIENT_LIBS)
 endif
 
+ifneq ($(wildcard $(FAKE_HOST_SOURCE)),)
+$(FAKE_HOST_BIN): $(FAKE_HOST_OBJECTS)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CC) $(LDFLAGS) $(FAKE_HOST_OBJECTS) -o $@ $(WAYLAND_SERVER_LIBS)
+endif
+
 -include $(DEPS) $(TEST_DEPS)
 
-test: all $(TEST_BINS) $(TEST_PROBE_OUTPUTS_BIN)
+test: all $(TEST_BINS) $(TEST_PROBE_OUTPUTS_BIN) $(FAKE_HOST_TARGET)
 	$(Q)./$(TEST_CONFIG_BIN)
 	$(Q)./$(TEST_BANNER_BIN)
 	$(Q)./$(TEST_SERVER_BIN)
 	$(Q)./$(TEST_OUTPUT_BIN)
 	$(Q)sh $(TEST_STAGE5_SCRIPT)
+	$(Q)sh $(TEST_STAGE6_SCRIPT)
 
 clean:
 	$(Q)rm -rf $(BUILD_DIR)

@@ -7,18 +7,47 @@ struct ProbeState {
     const char* required[32];
     int found[32];
     int required_count;
+    struct wl_seat* seat;
+    uint32_t seat_caps;
+    int seat_caps_seen;
+    uint32_t required_seat_caps;
+    int require_seat_caps;
+};
+
+static void seat_capabilities(void* data, struct wl_seat* seat, uint32_t caps) {
+    struct ProbeState* state = data;
+    (void)seat;
+    state->seat_caps = caps;
+    state->seat_caps_seen = 1;
+}
+
+static void seat_name(void* data, struct wl_seat* seat, const char* name) {
+    (void)data;
+    (void)seat;
+    (void)name;
+}
+
+static const struct wl_seat_listener seat_listener = {
+    .capabilities = seat_capabilities,
+    .name = seat_name,
 };
 
 static void registry_global(void* data, struct wl_registry* registry,
                             uint32_t name, const char* interface,
                             uint32_t version) {
     struct ProbeState* state = data;
-    (void)registry;
-    (void)name;
     printf("%s %u\n", interface, version);
     for (int i = 0; i < state->required_count; ++i) {
         if (strcmp(interface, state->required[i]) == 0) {
             state->found[i] = 1;
+        }
+    }
+    if (strcmp(interface, "wl_seat") == 0 && state->seat == NULL) {
+        uint32_t bind_version = version < 5u ? version : 5u;
+        state->seat = wl_registry_bind(registry, name, &wl_seat_interface,
+                                       bind_version);
+        if (state->seat != NULL) {
+            wl_seat_add_listener(state->seat, &seat_listener, state);
         }
     }
 }
@@ -55,6 +84,46 @@ int main(int argc, char** argv) {
                 !add_required(&state, "wl_subcompositor") ||
                 !add_required(&state, "wl_data_device_manager")) {
                 return 2;
+            }
+        } else if (strcmp(argv[i], "--require-seat-caps") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr,
+                        "probe_globals: --require-seat-caps needs a capability list\n");
+                return 2;
+            }
+            const char* list = argv[++i];
+            if (list[0] == '\0') {
+                fprintf(stderr,
+                        "probe_globals: --require-seat-caps needs a non-empty capability list\n");
+                return 2;
+            }
+            state.require_seat_caps = 1;
+            const char* p = list;
+            while (*p != '\0') {
+                const char* comma = strchr(p, ',');
+                size_t len = comma != NULL ? (size_t)(comma - p) : strlen(p);
+                if (len == 8 && strncmp(p, "keyboard", len) == 0) {
+                    state.required_seat_caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+                } else if (len == 7 && strncmp(p, "pointer", len) == 0) {
+                    state.required_seat_caps |= WL_SEAT_CAPABILITY_POINTER;
+                } else if (len == 5 && strncmp(p, "touch", len) == 0) {
+                    state.required_seat_caps |= WL_SEAT_CAPABILITY_TOUCH;
+                } else {
+                    fprintf(stderr,
+                            "probe_globals: unknown seat capability '%.*s'\n",
+                            (int)len, p);
+                    return 2;
+                }
+                if (comma == NULL) {
+                    break;
+                }
+                p = comma + 1;
+                if (*p == '\0') {
+                    fprintf(stderr,
+                            "probe_globals: empty seat capability in '%s'\n",
+                            list);
+                    return 2;
+                }
             }
         } else if (strcmp(argv[i], "--require") == 0) {
             if (i + 1 >= argc) {
@@ -99,7 +168,33 @@ int main(int argc, char** argv) {
             missing = 1;
         }
     }
+    if (state.require_seat_caps) {
+        if (state.seat == NULL) {
+            fprintf(stderr, "probe_globals: missing required global: wl_seat\n");
+            missing = 1;
+        } else {
+            if (wl_display_roundtrip(display) < 0) {
+                fprintf(stderr, "probe_globals: failed seat roundtrip\n");
+                wl_seat_destroy(state.seat);
+                wl_registry_destroy(registry);
+                wl_display_disconnect(display);
+                return 1;
+            }
+            printf("seat-caps 0x%x\n", state.seat_caps);
+            if (!state.seat_caps_seen ||
+                (state.seat_caps & state.required_seat_caps) !=
+                    state.required_seat_caps) {
+                fprintf(stderr,
+                        "probe_globals: wl_seat capabilities 0x%x missing required 0x%x\n",
+                        state.seat_caps, state.required_seat_caps);
+                missing = 1;
+            }
+        }
+    }
 
+    if (state.seat != NULL) {
+        wl_seat_destroy(state.seat);
+    }
     wl_registry_destroy(registry);
     wl_display_disconnect(display);
     if (fflush(stdout) != 0) {
