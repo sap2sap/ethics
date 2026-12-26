@@ -6,6 +6,7 @@
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 
 #include "wm/util/log_c.h"
@@ -21,6 +22,7 @@ static void wm_bridge_core_release(WlrBridge *bridge) {
 	bridge->compositor = NULL;
 	bridge->subcompositor = NULL;
 	bridge->data_device_manager = NULL;
+	bridge->primary_selection_manager = NULL;
 }
 
 bool wm_bridge_core_init(WlrBridge *bridge) {
@@ -76,6 +78,16 @@ bool wm_bridge_core_init(WlrBridge *bridge) {
 		return false;
 	}
 	bridge->data_device_manager = data_device_manager;
+
+	struct wlr_primary_selection_v1_device_manager *primary_selection_manager =
+		wlr_primary_selection_v1_device_manager_create(bridge->display);
+	if (primary_selection_manager == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "compositor",
+			"failed to create primary selection device manager global");
+		wm_bridge_core_release(bridge);
+		return false;
+	}
+	bridge->primary_selection_manager = primary_selection_manager;
 
 	wm_log_c(WM_LOG_C_DEBUG, "compositor",
 		"allocator, compositor, subcompositor and data device manager created");

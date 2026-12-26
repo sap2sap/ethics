@@ -9,6 +9,8 @@
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_compositor.h>
 #include <xkbcommon/xkbcommon.h>
@@ -171,6 +173,27 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_seat_request_set_cursor) {
 	}
 	wlr_cursor_set_surface(bridge->cursor, event->surface,
 		event->hotspot_x, event->hotspot_y);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_seat_request_set_selection) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener,
+		seat_request_set_selection);
+	struct wlr_seat_request_set_selection_event *event = data;
+	if (bridge == NULL || bridge->seat == NULL || event == NULL) {
+		return;
+	}
+	wlr_seat_set_selection(bridge->seat, event->source, event->serial);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_seat_request_set_primary_selection) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener,
+		seat_request_set_primary_selection);
+	struct wlr_seat_request_set_primary_selection_event *event = data;
+	if (bridge == NULL || bridge->seat == NULL || event == NULL) {
+		return;
+	}
+	wlr_seat_set_primary_selection(bridge->seat, event->source,
+		event->serial);
 }
 
 WM_LISTENER_CALLBACK(wm_bridge_handle_keyboard_key) {
@@ -342,6 +365,12 @@ bool wm_bridge_seat_init(WlrBridge *bridge) {
 	WM_LISTENER_ATTACH(&bridge->seat_request_set_cursor,
 		&seat->events.request_set_cursor,
 		wm_bridge_handle_seat_request_set_cursor);
+	WM_LISTENER_ATTACH(&bridge->seat_request_set_selection,
+		&seat->events.request_set_selection,
+		wm_bridge_handle_seat_request_set_selection);
+	WM_LISTENER_ATTACH(&bridge->seat_request_set_primary_selection,
+		&seat->events.request_set_primary_selection,
+		wm_bridge_handle_seat_request_set_primary_selection);
 	wm_bridge_seat_update_capabilities(bridge);
 	return true;
 }
@@ -365,6 +394,13 @@ void wm_bridge_seat_finish(WlrBridge *bridge) {
 		wl_list_init(&bridge->seat_devices);
 		if (bridge->seat_request_set_cursor.link.next != NULL) {
 			WM_LISTENER_DETACH(&bridge->seat_request_set_cursor);
+		}
+		if (bridge->seat_request_set_selection.link.next != NULL) {
+			WM_LISTENER_DETACH(&bridge->seat_request_set_selection);
+		}
+		if (bridge->seat_request_set_primary_selection.link.next != NULL) {
+			WM_LISTENER_DETACH(
+				&bridge->seat_request_set_primary_selection);
 		}
 		wlr_seat_destroy(bridge->seat);
 		bridge->seat = NULL;
