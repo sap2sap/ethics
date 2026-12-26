@@ -84,6 +84,12 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 	}
 	bridge->event_fn = fn;
 	bridge->userdata = userdata;
+	if (!wm_bridge_backend_init(bridge)) {
+		wm_bridge_backend_finish(bridge);
+		wl_display_destroy(bridge->display);
+		free(bridge);
+		return NULL;
+	}
 	return bridge;
 }
 
@@ -91,6 +97,7 @@ void wlr_bridge_destroy(WlrBridge *bridge) {
 	if (bridge == NULL) {
 		return;
 	}
+	wm_bridge_backend_finish(bridge);
 	if (bridge->display != NULL) {
 		wl_display_destroy(bridge->display);
 	}
