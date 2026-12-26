@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 namespace wm {
@@ -40,6 +41,10 @@ struct Config {
 };
 
 Config default_config();
+
+std::filesystem::path config_dir();
+std::filesystem::path config_file_path(const std::string& cli_override = {});
+std::filesystem::path animations_file_path(const std::string& cli_override = {});
 
 inline constexpr char kDefaultConfigToml[] = R"toml([layout]
 default = "bsp"
