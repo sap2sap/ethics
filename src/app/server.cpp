@@ -1,8 +1,10 @@
 #include "wm/app/server.hpp"
 
+#include "wm/core/output.hpp"
 #include "wm/platform/wlroots_bridge.h"
 #include "wm/util/log.hpp"
 
+#include <cstdio>
 #include <new>
 
 namespace {
@@ -10,6 +12,7 @@ namespace {
 struct ServerState {
     WlrBridge* bridge = nullptr;
     bool stop_requested = false;
+    wm::OutputRegistry outputs;
 };
 
 ServerState* g_server = nullptr;
@@ -52,21 +55,54 @@ void dispatch_surface_event(const char* name, uint64_t id, const void* payload) 
 }
 
 void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* payload) {
-    (void)userdata;
+    ServerState* state = static_cast<ServerState*>(userdata);
     try {
     switch (static_cast<WmEventType>(type)) {
     case WM_EVENT_NONE:
         LOG_D("event", "none id=%llu", static_cast<unsigned long long>(id));
         break;
-    case WM_EVENT_OUTPUT_ADDED:
+    case WM_EVENT_OUTPUT_ADDED: {
+        const auto* event = static_cast<const WmOutputEvent*>(payload);
         dispatch_output_event("output_added", id, payload);
+        if (state == nullptr) {
+            break;
+        }
+        WmOutputInfo info{};
+        if (!wlr_bridge_output_get_info(state->bridge, id, &info)) {
+            if (event == nullptr) {
+                break;
+            }
+            info.id = event->id != 0 ? event->id : id;
+            std::snprintf(info.name, sizeof(info.name), "%s", event->name);
+            info.width = event->width;
+            info.height = event->height;
+            info.scale = event->scale > 0 ? static_cast<float>(event->scale) : 1.0f;
+            info.transform = event->transform;
+        }
+        wm::output_registry_upsert(state->outputs, info);
+        if (!wlr_bridge_output_schedule_frame(state->bridge, id)) {
+            LOG_T("event", "output_added schedule failed id=%llu",
+                  static_cast<unsigned long long>(id));
+        }
         break;
+    }
     case WM_EVENT_OUTPUT_REMOVED:
         dispatch_output_event("output_removed", id, payload);
+        if (state != nullptr) {
+            wm::output_registry_remove(state->outputs, id);
+        }
         break;
-    case WM_EVENT_OUTPUT_FRAME:
-        dispatch_output_event("output_frame", id, payload);
+    case WM_EVENT_OUTPUT_FRAME: {
+        const auto* event = static_cast<const WmOutputEvent*>(payload);
+        LOG_T("event", "output_frame id=%llu name=%s", static_cast<unsigned long long>(id),
+              event != nullptr ? event->name : "<null>");
+        if (state != nullptr && state->bridge != nullptr &&
+            !wlr_bridge_output_schedule_frame(state->bridge, id)) {
+            LOG_T("event", "output_frame schedule failed id=%llu",
+                  static_cast<unsigned long long>(id));
+        }
         break;
+    }
     case WM_EVENT_SURFACE_MAP:
         dispatch_surface_event("surface_map", id, payload);
         break;

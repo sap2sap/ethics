@@ -254,6 +254,121 @@ bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id,
 	return true;
 }
 
+typedef struct WmOutputFrameTimer {
+	struct wl_event_source *timer;
+	WlrBridge *bridge;
+	WmOutputId id;
+	bool armed;
+	struct WmOutputFrameTimer *next;
+} WmOutputFrameTimer;
+
+static WmOutputFrameTimer *wm_frame_timers = NULL;
+
+static uint32_t wm_bridge_output_frame_interval_ms(
+		const struct wlr_output *output) {
+	int32_t refresh_mhz = output != NULL ? output->refresh : 0;
+	if (refresh_mhz <= 0) {
+		refresh_mhz = 60000;
+	}
+	uint32_t interval_ms =
+		(uint32_t)((1000000LL + refresh_mhz - 1) / refresh_mhz);
+	if (interval_ms == 0u) {
+		interval_ms = 1u;
+	}
+	return interval_ms;
+}
+
+static int wm_bridge_handle_output_frame_timer(void *data) {
+	WmOutputFrameTimer *entry = data;
+	if (entry == NULL || entry->bridge == NULL) {
+		return 0;
+	}
+	entry->armed = false;
+	void *value = NULL;
+	if (!wm_id_table_validate(&entry->bridge->output_ids, entry->id,
+			&value) || value == NULL) {
+		return 0;
+	}
+	WmBridgeOutput *state = value;
+	if (state->output != NULL) {
+		wlr_output_schedule_frame(state->output);
+	}
+	return 0;
+}
+
+static void wm_bridge_output_frame_timer_remove(WlrBridge *bridge,
+		WmOutputId id) {
+	WmOutputFrameTimer **link = &wm_frame_timers;
+	while (*link != NULL) {
+		WmOutputFrameTimer *entry = *link;
+		if (entry->bridge == bridge && entry->id == id) {
+			*link = entry->next;
+			if (entry->timer != NULL) {
+				wl_event_source_remove(entry->timer);
+			}
+			free(entry);
+			return;
+		}
+		link = &entry->next;
+	}
+}
+
+static bool wm_bridge_output_frame_timer_arm(WlrBridge *bridge,
+		WmOutputId id, uint32_t interval_ms) {
+	if (bridge->event_loop == NULL) {
+		return false;
+	}
+	WmOutputFrameTimer *entry = wm_frame_timers;
+	while (entry != NULL) {
+		if (entry->bridge == bridge && entry->id == id) {
+			break;
+		}
+		entry = entry->next;
+	}
+	if (entry == NULL) {
+		entry = calloc(1, sizeof(*entry));
+		if (entry == NULL) {
+			return false;
+		}
+		entry->bridge = bridge;
+		entry->id = id;
+		entry->timer = wl_event_loop_add_timer(bridge->event_loop,
+			wm_bridge_handle_output_frame_timer, entry);
+		if (entry->timer == NULL) {
+			free(entry);
+			return false;
+		}
+		entry->next = wm_frame_timers;
+		wm_frame_timers = entry;
+	}
+	if (entry->armed) {
+		return true;
+	}
+	if (wl_event_source_timer_update(entry->timer,
+			(int32_t)interval_ms) != 0) {
+		return false;
+	}
+	entry->armed = true;
+	return true;
+}
+
+bool wlr_bridge_output_schedule_frame(WlrBridge *bridge, WmOutputId id) {
+	if (bridge == NULL) {
+		return false;
+	}
+	void *value = NULL;
+	if (!wm_id_table_validate(&bridge->output_ids, id, &value) ||
+			value == NULL) {
+		return false;
+	}
+	WmBridgeOutput *state = value;
+	if (state->output == NULL) {
+		return false;
+	}
+	return wm_bridge_output_frame_timer_arm(bridge, id,
+		wm_bridge_output_frame_interval_ms(state->output));
+}
+
 static WmBridgeOutput *wm_bridge_output_lookup(WlrBridge *bridge,
 		WmOutputId id, const char *what) {
 	if (bridge == NULL) {
@@ -489,6 +604,7 @@ static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
 }
 
 static void wm_bridge_output_detach(WmBridgeOutput *state) {
+	wm_bridge_output_frame_timer_remove(state->bridge, state->id);
 	WM_LISTENER_DETACH(&state->frame);
 	WM_LISTENER_DETACH(&state->request_state);
 	WM_LISTENER_DETACH(&state->destroy);

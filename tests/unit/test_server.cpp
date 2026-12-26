@@ -1,5 +1,7 @@
 #include "wm/app/server.hpp"
+#include "wm/platform/wlroots_bridge.h"
 
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -74,6 +76,33 @@ void test_safe_before_start() {
     CHECK_MSG(!wm::server_active(), "server must not be active before start");
 }
 
+void noop_event(void*, uint32_t, uint64_t, const void*) {}
+
+void test_output_schedule_frame_rejects_invalid() {
+    CHECK_MSG(!wlr_bridge_output_schedule_frame(nullptr, 0),
+              "null bridge must reject output frame scheduling");
+    CHECK_MSG(!wlr_bridge_output_schedule_frame(nullptr, 123),
+              "null bridge must reject unknown output id");
+
+    TempDir temp;
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+
+    WlrBridge* bridge = wlr_bridge_create(noop_event, nullptr);
+    CHECK_MSG(bridge != nullptr, "wlr_bridge_create failed with headless backend");
+    if (bridge != nullptr) {
+        CHECK_MSG(!wlr_bridge_output_schedule_frame(bridge, 0),
+                  "bridge must reject output id 0");
+        CHECK_MSG(!wlr_bridge_output_schedule_frame(bridge, 0xdeadbeefULL),
+                  "bridge must reject unknown output id");
+        CHECK_MSG(!wlr_bridge_output_schedule_frame(bridge, UINT64_MAX),
+                  "bridge must reject all-ones output id");
+        wlr_bridge_destroy(bridge);
+    }
+}
+
 void test_headless_start_stop_shutdown() {
     TempDir temp;
     CHECK_MSG(std::filesystem::is_directory(temp.path), "failed to create temp runtime dir");
@@ -112,6 +141,7 @@ void test_headless_start_stop_shutdown() {
 
 int main() {
     test_safe_before_start();
+    test_output_schedule_frame_rejects_invalid();
     test_headless_start_stop_shutdown();
 
     if (g_failures != 0) {
