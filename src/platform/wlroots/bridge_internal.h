@@ -10,6 +10,10 @@
 struct wlr_backend;
 struct wlr_renderer;
 struct wlr_session;
+struct wlr_allocator;
+struct wlr_compositor;
+struct wlr_subcompositor;
+struct wlr_data_device_manager;
 
 typedef struct WmIdTable {
 	void **values;
@@ -27,6 +31,10 @@ struct WlrBridge {
 	struct wlr_backend *backend;
 	struct wlr_renderer *renderer;
 	struct wlr_session *session;
+	struct wlr_allocator *allocator;
+	struct wlr_compositor *compositor;
+	struct wlr_subcompositor *subcompositor;
+	struct wlr_data_device_manager *data_device_manager;
 	struct wl_listener new_output;
 	struct wl_listener new_input;
 };
@@ -39,6 +47,9 @@ void wm_bridge_backend_finish(WlrBridge *bridge);
 
 bool wm_bridge_renderer_init(WlrBridge *bridge);
 void wm_bridge_renderer_finish(WlrBridge *bridge);
+
+bool wm_bridge_core_init(WlrBridge *bridge);
+void wm_bridge_core_finish(WlrBridge *bridge);
 
 void wm_id_table_init(WmIdTable *table);
 void wm_id_table_destroy(WmIdTable *table);
