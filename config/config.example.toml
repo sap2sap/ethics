@@ -1,0 +1,36 @@
+# ethics example configuration
+# Copy to ~/.config/ethics/ethics.toml and adjust as needed.
+
+[layout]
+# type: string | default: "bsp" | allowed: "bsp", "canvas", "monocle"
+default = "bsp"
+
+[camera]
+# type: float | default: 0.25 | range: > 0 (must be <= zoom_max)
+zoom_min = 0.25
+# type: float | default: 2.00 | range: > 0 (must be >= zoom_min)
+zoom_max = 2.00
+# type: float | default: 0.20 | range: > 0
+zoom_step = 0.20
+# type: string | default: "cursor" | allowed: "cursor", "center"
+zoom_anchor = "cursor"
+
+[animation]
+# type: bool | default: true | range: true or false
+enabled = true
+# type: integer | default: 220 | range: 0..5000
+duration_ms = 220
+
+[render]
+# type: bool | default: true | range: true or false
+rounding = true
+# type: bool | default: true | range: true or false
+shadows = true
+# type: bool | default: true | range: true or false
+gradient_border = true
+# type: bool | default: false | range: true or false
+blur = false
+
+[ipc]
+# type: bool | default: true | range: true or false
+enabled = true
