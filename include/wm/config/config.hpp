@@ -5,6 +5,13 @@
 
 namespace wm {
 
+struct ConfigError {
+    int line = 0;
+    int column = 0;
+    std::string key;
+    std::string message;
+};
+
 struct LayoutConfig {
     std::string default_layout = "bsp";
 };
