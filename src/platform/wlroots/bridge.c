@@ -133,6 +133,10 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
+	if (!wm_bridge_cursor_init(bridge)) {
+		wlr_bridge_destroy(bridge);
+		return NULL;
+	}
 	if (!wm_bridge_seat_init(bridge)) {
 		wlr_bridge_destroy(bridge);
 		return NULL;
@@ -321,6 +325,7 @@ void wlr_bridge_destroy(WlrBridge *bridge) {
 	if (bridge->display != NULL) {
 		wl_display_destroy_clients(bridge->display);
 	}
+	wm_bridge_cursor_finish(bridge);
 	wm_bridge_core_finish(bridge);
 	wm_bridge_input_finish(bridge);
 	wm_bridge_seat_finish(bridge);
