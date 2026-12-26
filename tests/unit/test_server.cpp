@@ -1,6 +1,7 @@
 #include "wm/app/server.hpp"
 #include "wm/platform/wlroots_bridge.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 namespace {
@@ -137,12 +139,54 @@ void test_headless_start_stop_shutdown() {
     CHECK_MSG(!wm::server_active(), "server_active must be false after server_shutdown");
 }
 
+void test_multi_output_headless_run_and_shutdown() {
+    TempDir temp;
+    CHECK_MSG(std::filesystem::is_directory(temp.path), "failed to create temp runtime dir");
+
+    const std::string config_path = (temp.path / "ethics.toml").string();
+    {
+        std::ofstream out(config_path);
+        out << "[layout]\n";
+    }
+
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+    ::setenv("ETHICS_HEADLESS_OUTPUTS", "2", 1);
+    ::setenv("ETHICS_HEADLESS_SIZE", "800x600", 1);
+
+    wm::ServerOptions options;
+    options.config_path = config_path;
+    options.socket_name =
+        "ethics-server-multi-" + std::to_string(static_cast<long long>(::getpid()));
+
+    const bool started = wm::server_start(options);
+    CHECK_MSG(started, "server_start failed with two headless outputs");
+    if (started) {
+        int rc = -1;
+        std::thread runner([&rc]() { rc = wm::server_run(); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        wm::server_stop();
+        runner.join();
+        CHECK_MSG(rc == 0, "server_run must return 0 after server_stop, got " +
+                               std::to_string(rc));
+    }
+
+    wm::server_shutdown();
+    CHECK_MSG(!wm::server_active(), "server_active must be false after server_shutdown");
+}
+
 } // namespace
 
 int main() {
     test_safe_before_start();
     test_output_schedule_frame_rejects_invalid();
     test_headless_start_stop_shutdown();
+    test_multi_output_headless_run_and_shutdown();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

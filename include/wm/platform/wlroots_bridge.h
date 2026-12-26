@@ -65,6 +65,7 @@ bool wlr_bridge_output_schedule_frame(WlrBridge *bridge, WmOutputId id);
 bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id, float scale);
 bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t transform);
 bool wlr_bridge_output_set_mode(WlrBridge *bridge, WmOutputId id, uint32_t width, uint32_t height, uint32_t refresh_mhz);
+bool wlr_bridge_output_remove(WlrBridge *bridge, WmOutputId id);
 int wlr_bridge_run(WlrBridge*);
 void wlr_bridge_terminate(WlrBridge*);
 void wlr_bridge_destroy(WlrBridge*);

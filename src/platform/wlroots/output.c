@@ -569,6 +569,28 @@ bool wlr_bridge_output_set_mode(WlrBridge *bridge, WmOutputId id,
 	return ok;
 }
 
+bool wlr_bridge_output_remove(WlrBridge *bridge, WmOutputId id) {
+	if (bridge == NULL) {
+		return false;
+	}
+	void *value = NULL;
+	if (!wm_id_table_validate(&bridge->output_ids, id, &value) ||
+			value == NULL) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"ignoring remove request for unknown output %" PRIu64, id);
+		return false;
+	}
+	WmBridgeOutput *state = value;
+	if (state->output == NULL) {
+		return false;
+	}
+	struct wlr_output *output = state->output;
+	wm_log_c(WM_LOG_C_DEBUG, "output", "removing output %s",
+		wm_bridge_output_name(output));
+	wlr_output_destroy(output);
+	return true;
+}
+
 static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
 		WmOutputEvent *event) {
 	struct wlr_output *output = state->output;
@@ -654,9 +676,9 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_output_destroy) {
 	WlrBridge *bridge = state->bridge;
 	WmOutputEvent event;
 	wm_bridge_output_fill_event(state, &event);
-	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_OUTPUT_REMOVED, state->id, event);
 	wm_id_table_free(&bridge->output_ids, state->id);
 	wm_bridge_output_destroy_swapchain(state);
+	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_OUTPUT_REMOVED, state->id, event);
 	wm_bridge_output_detach(state);
 	free(state);
 }
