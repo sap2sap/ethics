@@ -109,6 +109,7 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 	wl_list_init(&bridge->outputs);
 	wl_list_init(&bridge->seat_devices);
 	wm_id_table_init(&bridge->output_ids);
+	wm_id_table_init(&bridge->surface_ids);
 	bridge->display = wl_display_create();
 	if (bridge->display == NULL) {
 		wlr_bridge_destroy(bridge);
@@ -332,6 +333,7 @@ void wlr_bridge_destroy(WlrBridge *bridge) {
 	wm_bridge_renderer_finish(bridge);
 	wm_bridge_backend_finish(bridge);
 	wm_id_table_destroy(&bridge->output_ids);
+	wm_id_table_destroy(&bridge->surface_ids);
 	if (bridge->display != NULL) {
 		wl_display_destroy(bridge->display);
 		bridge->display = NULL;

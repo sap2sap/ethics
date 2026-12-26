@@ -105,6 +105,41 @@ void test_output_schedule_frame_rejects_invalid() {
     }
 }
 
+void test_seat_forwarding_rejects_invalid() {
+    CHECK_MSG(!wlr_bridge_seat_pointer_enter(nullptr, 1, 0.0, 0.0),
+              "null bridge must reject pointer enter");
+    CHECK_MSG(!wlr_bridge_seat_pointer_motion(nullptr, 1, 0, 0.0, 0.0),
+              "null bridge must reject pointer motion");
+    CHECK_MSG(!wlr_bridge_seat_pointer_button(nullptr, 1, 0, 272, true),
+              "null bridge must reject pointer button");
+    CHECK_MSG(!wlr_bridge_seat_pointer_axis(nullptr, 1, 0, 0, 1.0),
+              "null bridge must reject pointer axis");
+    CHECK_MSG(!wlr_bridge_seat_keyboard_enter(nullptr, 1),
+              "null bridge must reject keyboard enter");
+
+    TempDir temp;
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+
+    WlrBridge* bridge = wlr_bridge_create(noop_event, nullptr);
+    CHECK_MSG(bridge != nullptr, "wlr_bridge_create failed with headless backend");
+    if (bridge != nullptr) {
+        CHECK_MSG(!wlr_bridge_seat_pointer_enter(bridge, 0, 0.0, 0.0),
+                  "bridge must reject surface id 0");
+        CHECK_MSG(!wlr_bridge_seat_pointer_motion(bridge, 0xdeadbeefULL, 0, 1.0, 1.0),
+                  "bridge must reject unknown surface id");
+        CHECK_MSG(!wlr_bridge_seat_pointer_button(bridge, UINT64_MAX, 0, 272, true),
+                  "bridge must reject all-ones surface id");
+        CHECK_MSG(!wlr_bridge_seat_pointer_axis(bridge, 0xdeadbeefULL, 0, 0, 1.0),
+                  "bridge must reject unknown surface id for axis");
+        CHECK_MSG(!wlr_bridge_seat_keyboard_enter(bridge, 0xdeadbeefULL),
+                  "bridge must reject unknown surface id for keyboard");
+        wlr_bridge_destroy(bridge);
+    }
+}
+
 void test_headless_start_stop_shutdown() {
     TempDir temp;
     CHECK_MSG(std::filesystem::is_directory(temp.path), "failed to create temp runtime dir");
@@ -185,6 +220,7 @@ void test_multi_output_headless_run_and_shutdown() {
 int main() {
     test_safe_before_start();
     test_output_schedule_frame_rejects_invalid();
+    test_seat_forwarding_rejects_invalid();
     test_headless_start_stop_shutdown();
     test_multi_output_headless_run_and_shutdown();
 

@@ -9,6 +9,7 @@
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_compositor.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "wm/util/log_c.h"
@@ -380,4 +381,94 @@ void wm_bridge_seat_update_capabilities(WlrBridge *bridge) {
 		}
 	}
 	wlr_seat_set_capabilities(bridge->seat, capabilities);
+}
+
+static struct wlr_surface *wm_bridge_seat_lookup_surface(WlrBridge *bridge,
+		uint64_t surface_id) {
+	if (bridge == NULL || bridge->seat == NULL || surface_id == 0) {
+		return NULL;
+	}
+	void *value = NULL;
+	if (!wm_id_table_validate(&bridge->surface_ids, surface_id, &value)) {
+		return NULL;
+	}
+	return value;
+}
+
+bool wlr_bridge_seat_pointer_enter(WlrBridge *bridge, uint64_t surface_id,
+		double sx, double sy) {
+	struct wlr_surface *surface =
+		wm_bridge_seat_lookup_surface(bridge, surface_id);
+	if (surface == NULL) {
+		return false;
+	}
+	if (bridge->seat->pointer_state.focused_surface != surface) {
+		wlr_seat_pointer_notify_enter(bridge->seat, surface, sx, sy);
+	}
+	wlr_seat_pointer_notify_frame(bridge->seat);
+	return true;
+}
+
+static bool wm_bridge_seat_pointer_focus_matches(WlrBridge *bridge,
+		uint64_t surface_id) {
+	struct wlr_surface *surface =
+		wm_bridge_seat_lookup_surface(bridge, surface_id);
+	return surface != NULL &&
+		bridge->seat->pointer_state.focused_surface == surface;
+}
+
+bool wlr_bridge_seat_pointer_motion(WlrBridge *bridge, uint64_t surface_id,
+		uint32_t time_msec, double sx, double sy) {
+	if (!wm_bridge_seat_pointer_focus_matches(bridge, surface_id)) {
+		return false;
+	}
+	wlr_seat_pointer_notify_motion(bridge->seat, time_msec, sx, sy);
+	wlr_seat_pointer_notify_frame(bridge->seat);
+	return true;
+}
+
+bool wlr_bridge_seat_pointer_button(WlrBridge *bridge, uint64_t surface_id,
+		uint32_t time_msec, uint32_t button, bool pressed) {
+	if (!wm_bridge_seat_pointer_focus_matches(bridge, surface_id)) {
+		return false;
+	}
+	enum wl_pointer_button_state state = pressed
+		? WL_POINTER_BUTTON_STATE_PRESSED
+		: WL_POINTER_BUTTON_STATE_RELEASED;
+	wlr_seat_pointer_notify_button(bridge->seat, time_msec, button, state);
+	wlr_seat_pointer_notify_frame(bridge->seat);
+	return true;
+}
+
+bool wlr_bridge_seat_pointer_axis(WlrBridge *bridge, uint64_t surface_id,
+		uint32_t time_msec, uint32_t axis, double value) {
+	if (!wm_bridge_seat_pointer_focus_matches(bridge, surface_id)) {
+		return false;
+	}
+	wlr_seat_pointer_notify_axis(bridge->seat, time_msec,
+		(enum wl_pointer_axis)axis, value, 0,
+		WL_POINTER_AXIS_SOURCE_WHEEL,
+		WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+	wlr_seat_pointer_notify_frame(bridge->seat);
+	return true;
+}
+
+bool wlr_bridge_seat_keyboard_enter(WlrBridge *bridge, uint64_t surface_id) {
+	struct wlr_surface *surface =
+		wm_bridge_seat_lookup_surface(bridge, surface_id);
+	if (surface == NULL) {
+		return false;
+	}
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(bridge->seat);
+	const uint32_t *keycodes = NULL;
+	size_t num_keycodes = 0;
+	const struct wlr_keyboard_modifiers *modifiers = NULL;
+	if (keyboard != NULL) {
+		keycodes = keyboard->keycodes;
+		num_keycodes = keyboard->num_keycodes;
+		modifiers = &keyboard->modifiers;
+	}
+	wlr_seat_keyboard_notify_enter(bridge->seat, surface, keycodes,
+		num_keycodes, modifiers);
+	return true;
 }

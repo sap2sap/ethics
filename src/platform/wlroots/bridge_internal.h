@@ -122,6 +122,7 @@ struct WlrBridge {
 	uint32_t key_repeat_modifiers;
 	bool key_repeat_active;
 	WmIdTable output_ids;
+	WmIdTable surface_ids;
 	struct wl_event_source *headless_idle;
 	struct wlr_backend *headless_backend;
 	struct wl_event_source *sigint_source;
