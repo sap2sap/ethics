@@ -195,14 +195,45 @@ eth_start() {
     _eth_size=${ETHICS_HEADLESS_SIZE:-1024x768}
 
     if [ "$_eth_nested" = 1 ]; then
-        (
-            exec >"$_eth_lf" 2>&1
-            cd "$_eth_bd" || exit 1
-            exec env XDG_RUNTIME_DIR="$_eth_rd" \
-                WAYLAND_DISPLAY="$_eth_host_wl_path" \
-                WLR_BACKENDS="$_eth_backends" \
-                ./build/ethics --socket "$_eth_sock"
-        ) &
+        if ! command -v hyprctl >/dev/null 2>&1 || [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+            printf 'eth_start: nested mode requires Hyprland to place the window on workspace 5 silently\n' >&2
+            _eth_purge_leftovers || true
+            return 1
+        fi
+        _eth_ws=${ETHICS_NESTED_WORKSPACE:-5}
+        _eth_launch="$_eth_rd/ethics-$_eth_sock.launch.sh"
+        {
+            printf '#!/bin/sh\n'
+            printf 'printf "%%s\\n" "$$" > %s\n' "'$_eth_pf'"
+            printf 'cd %s || exit 1\n' "'$_eth_bd'"
+            printf 'exec >%s 2>&1\n' "'$_eth_lf'"
+            printf 'exec env XDG_RUNTIME_DIR=%s WAYLAND_DISPLAY=%s WLR_BACKENDS=%s ./build/ethics --socket %s\n' \
+                "'$_eth_rd'" "'$_eth_host_wl_path'" "'$_eth_backends'" "'$_eth_sock'"
+        } >"$_eth_launch"
+        chmod 700 "$_eth_launch" 2>/dev/null || true
+        rm -f "$_eth_pf"
+        if ! hyprctl dispatch exec "[workspace $_eth_ws silent] sh $_eth_launch" >/dev/null 2>&1; then
+            printf 'eth_start: failed to launch nested window on workspace %s\n' "$_eth_ws" >&2
+            rm -f "$_eth_launch"
+            _eth_purge_leftovers || true
+            return 1
+        fi
+        _eth_pid=""
+        _eth_wait=0
+        while [ "$_eth_wait" -lt 100 ]; do
+            if [ -f "$_eth_pf" ]; then
+                _eth_pid=$(cat "$_eth_pf" 2>/dev/null)
+                break
+            fi
+            sleep 0.05
+            _eth_wait=$((_eth_wait + 1))
+        done
+        if [ -z "$_eth_pid" ]; then
+            printf 'eth_start: nested launcher did not report a pid\n' >&2
+            rm -f "$_eth_launch"
+            _eth_purge_leftovers || true
+            return 1
+        fi
     else
         (
             exec >"$_eth_lf" 2>&1
@@ -214,9 +245,9 @@ eth_start() {
                 ETHICS_HEADLESS_SIZE="$_eth_size" \
                 ./build/ethics --socket "$_eth_sock"
         ) &
+        _eth_pid=$!
+        printf '%s\n' "$_eth_pid" >"$_eth_pf"
     fi
-    _eth_pid=$!
-    printf '%s\n' "$_eth_pid" >"$_eth_pf"
 
     _eth_wait=0
     while [ "$_eth_wait" -lt 100 ]; do
@@ -234,6 +265,7 @@ eth_start() {
 
     _eth_kill_pid "$_eth_pid"
     rm -f "$_eth_pf"
+    [ "$_eth_nested" = 1 ] && rm -f "$_eth_rd/ethics-$_eth_sock.launch.sh"
     printf 'eth_start: socket did not appear: %s\n' "$_eth_sf" >&2
     if [ -f "$_eth_lf" ]; then
         tail -n 20 "$_eth_lf" >&2 || true
@@ -254,6 +286,7 @@ eth_stop() {
         rm -f "$_eth_pf"
     fi
     rm -f "$_eth_sf"
+    rm -f "$_eth_rd/ethics-$_eth_sock.launch.sh"
     _eth_restore_host_env
     return 0
 }

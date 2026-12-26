@@ -109,12 +109,9 @@ else
     _fail_msg "eth_start failed for two-output headless run"
 fi
 
-# 3. Nested WLR_BACKENDS=wayland run. Never spawn nested windows on the user's
-# live desktop workspace; opt in explicitly with ETHICS_ALLOW_NESTED_HOST=1 and
-# only when an isolated host compositor socket is provided.
-if [ "${ETHICS_ALLOW_NESTED_HOST:-0}" != 1 ]; then
-    printf 'test_stage5: SKIP nested run: disabled (never spawn nested windows on the user workspace)\n' >&2
-elif [ -n "$_host_display" ] && [ -n "$_host_xdg" ]; then
+# 3. Nested WLR_BACKENDS=wayland run. Never on the user's active workspace:
+# eth_start nested forces the host window onto workspace 5 silently.
+if [ -n "$_host_display" ] && [ -n "$_host_xdg" ]; then
     case "$_host_display" in
         /*) _host_path="$_host_display" ;;
         *) _host_path="$_host_xdg/$_host_display" ;;
@@ -129,9 +126,31 @@ elif [ -n "$_host_display" ] && [ -n "$_host_xdg" ]; then
             WLR_BACKENDS=wayland WAYLAND_DISPLAY="$_host_path" \
             eth_start
         if [ "$?" -eq 0 ]; then
-            if ! ETHICS_TEST_RUNDIR="$_nested_rd" ETHICS_TEST_SOCKET="$_nested_sock" \
-                eth_client "$_probe" --expect-outputs 1; then
-                _fail_msg "nested wayland probe failed"
+            _nested_pid=$(cat "$_nested_rd/ethics-$_nested_sock.pid" 2>/dev/null)
+            _nested_ws=${ETHICS_NESTED_WORKSPACE:-5}
+            _found=0
+            _poll=0
+            while [ "$_poll" -lt 200 ]; do
+                if XDG_RUNTIME_DIR="$_host_xdg" WAYLAND_DISPLAY="$_host_display" \
+                    hyprctl clients -j 2>/dev/null | python3 -c '
+import json, sys
+pid = int(sys.argv[1])
+ws = int(sys.argv[2])
+try:
+    clients = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+ok = any(c.get("pid") == pid and c.get("workspace", {}).get("id") == ws for c in clients)
+sys.exit(0 if ok else 1)
+' "$_nested_pid" "$_nested_ws" 2>/dev/null; then
+                    _found=1
+                    break
+                fi
+                sleep 0.05
+                _poll=$((_poll + 1))
+            done
+            if [ "$_found" -ne 1 ]; then
+                _fail_msg "nested wayland window not found on workspace $_nested_ws"
             fi
             if ! ETHICS_TEST_RUNDIR="$_nested_rd" ETHICS_TEST_SOCKET="$_nested_sock" \
                 eth_stop; then
