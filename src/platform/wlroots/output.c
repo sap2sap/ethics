@@ -212,6 +212,42 @@ static void wm_bridge_output_enable_commit(WmBridgeOutput *state) {
 	wlr_output_state_finish(&pending);
 }
 
+static void wm_bridge_output_fill_info(const WmBridgeOutput *state,
+		WmOutputInfo *info) {
+	struct wlr_output *output = state->output;
+	*info = (WmOutputInfo){0};
+	info->id = state->id;
+	info->name[0] = '\0';
+	if (output->name != NULL) {
+		snprintf(info->name, sizeof(info->name), "%s", output->name);
+	}
+	int width = 0;
+	int height = 0;
+	wlr_output_effective_resolution(output, &width, &height);
+	info->width = width > 0 ? (uint32_t)width : 0u;
+	info->height = height > 0 ? (uint32_t)height : 0u;
+	info->scale = output->scale > 0.0f ? output->scale : 1.0f;
+	info->transform = (uint32_t)output->transform;
+}
+
+bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id,
+		WmOutputInfo *info) {
+	if (bridge == NULL || info == NULL) {
+		return false;
+	}
+	void *value = NULL;
+	if (!wm_id_table_validate(&bridge->output_ids, id, &value) ||
+			value == NULL) {
+		return false;
+	}
+	const WmBridgeOutput *state = value;
+	if (state->output == NULL) {
+		return false;
+	}
+	wm_bridge_output_fill_info(state, info);
+	return true;
+}
+
 static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
 		WmOutputEvent *event) {
 	struct wlr_output *output = state->output;

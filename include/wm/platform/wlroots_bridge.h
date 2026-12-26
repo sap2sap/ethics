@@ -42,6 +42,13 @@ typedef struct {
     int32_t scale;
     uint32_t transform;
 } WmOutputEvent;
+typedef struct {
+    WmOutputId id;
+    char name[64];
+    uint32_t width, height;
+    float scale;
+    uint32_t transform;
+} WmOutputInfo;
 typedef struct { uint64_t surface_id; uint64_t parent_id; } WmSurfaceEvent;
 typedef struct { uint32_t time_msec; uint32_t keycode; uint32_t keysym; uint32_t modifiers; bool pressed; } WmKeyEvent;
 typedef struct { uint32_t time_msec; uint32_t modifiers; } WmModifiersEvent;
@@ -53,6 +60,7 @@ bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name);
 void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void *userdata);
 bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
+bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *info);
 int wlr_bridge_run(WlrBridge*);
 void wlr_bridge_terminate(WlrBridge*);
 void wlr_bridge_destroy(WlrBridge*);
