@@ -1,0 +1,14 @@
+#pragma once
+
+#include <vector>
+
+#include <toml++/toml.hpp>
+
+#include "wm/config/config.hpp"
+
+namespace wm {
+
+void validate_layout(const toml::table& root, Config& out, std::vector<ConfigError>& errors);
+void validate_camera(const toml::table& root, Config& out, std::vector<ConfigError>& errors);
+
+} // namespace wm
