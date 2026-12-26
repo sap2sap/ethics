@@ -106,9 +106,14 @@ BIN := $(BUILD_DIR)/ethics
 OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(CPP_SOURCES)))
 DEPS = $(OBJECTS:.o=.d)
 
-TEST_SOURCE := tests/unit/test_config.cpp
-TEST_BIN := $(BUILD_DIR)/tests/test_config
-TEST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_SOURCE)))
+TEST_CONFIG_SOURCE := tests/unit/test_config.cpp
+TEST_CONFIG_BIN := $(BUILD_DIR)/tests/test_config
+TEST_CONFIG_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_CONFIG_SOURCE)))
+TEST_BANNER_SOURCE := tests/unit/test_banner.cpp
+TEST_BANNER_BIN := $(BUILD_DIR)/tests/test_banner
+TEST_BANNER_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_BANNER_SOURCE)))
+TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS)
+TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN)
 TEST_DEPS = $(TEST_OBJECTS:.o=.d)
 
 BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
@@ -148,16 +153,23 @@ $(BIN): $(OBJECTS)
 	$(Q)$(CXX) $(LDFLAGS) $(OBJECTS) -o $@ $(LDLIBS)
 endif
 
-ifneq ($(wildcard $(TEST_SOURCE)),)
-$(TEST_BIN): $(TEST_OBJECTS)
+ifneq ($(wildcard $(TEST_CONFIG_SOURCE)),)
+$(TEST_CONFIG_BIN): $(TEST_CONFIG_OBJECTS)
 	$(Q)mkdir -p $(@D)
-	$(Q)$(CXX) $(LDFLAGS) $(TEST_OBJECTS) -o $@ $(LDLIBS)
+	$(Q)$(CXX) $(LDFLAGS) $(TEST_CONFIG_OBJECTS) -o $@ $(LDLIBS)
+endif
+
+ifneq ($(wildcard $(TEST_BANNER_SOURCE)),)
+$(TEST_BANNER_BIN): $(TEST_BANNER_OBJECTS)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CXX) $(LDFLAGS) $(TEST_BANNER_OBJECTS) -o $@ $(LDLIBS)
 endif
 
 -include $(DEPS) $(TEST_DEPS)
 
-test: all $(TEST_BIN)
-	$(Q)./$(TEST_BIN)
+test: all $(TEST_BINS)
+	$(Q)./$(TEST_CONFIG_BIN)
+	$(Q)./$(TEST_BANNER_BIN)
 
 clean:
 	$(Q)rm -rf $(BUILD_DIR)
