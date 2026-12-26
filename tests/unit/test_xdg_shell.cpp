@@ -1588,12 +1588,290 @@ void test_xdg_shell_toplevel_configure_close() {
                   std::to_string(runner.rc));
 }
 
+void test_xdg_shell_toplevel_info() {
+    TempDir temp("info");
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    EnvGuard wayland_socket("WAYLAND_SOCKET");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+    ::setenv("ETHICS_HEADLESS_OUTPUTS", "1", 1);
+    ::setenv("ETHICS_HEADLESS_SIZE", "640x480", 1);
+    ::unsetenv("WAYLAND_DISPLAY");
+    ::unsetenv("WAYLAND_SOCKET");
+
+    const std::string socket_name =
+        "ethics-xdg-info-test-" + std::to_string(static_cast<long long>(::getpid()));
+
+    WmToplevelInfo null_info{};
+    CHECK_MSG(!wlr_bridge_toplevel_get_info(nullptr, 1, &null_info),
+              "toplevel_get_info must reject null bridge");
+    CHECK_MSG(!wlr_bridge_toplevel_get_info(nullptr, 1, nullptr),
+              "toplevel_get_info must reject null bridge with null info");
+
+    Harness harness;
+    BridgeRunner runner;
+    CHECK_MSG(runner.start(harness, socket_name),
+              "failed to start headless bridge for toplevel info test");
+    if (runner.bridge == nullptr) {
+        return;
+    }
+
+    {
+        Client client;
+        client.display = wl_display_connect(socket_name.c_str());
+        CHECK_MSG(client.display != nullptr, "info test wl_display_connect failed");
+        if (client.display == nullptr) {
+            return;
+        }
+        client.registry = wl_display_get_registry(client.display);
+        CHECK_MSG(client.registry != nullptr, "info test wl_display_get_registry failed");
+        if (client.registry != nullptr) {
+            wl_registry_add_listener(client.registry, &registry_listener(), &client);
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "info test initial roundtrip failed");
+        CHECK_MSG(client.compositor != nullptr, "wl_compositor global missing");
+        CHECK_MSG(client.shm != nullptr, "wl_shm global missing");
+        CHECK_MSG(client.wm_base != nullptr, "xdg_wm_base global missing");
+        if (client.compositor == nullptr || client.shm == nullptr ||
+            client.wm_base == nullptr) {
+            return;
+        }
+        xdg_wm_base_add_listener(client.wm_base, &wm_base_listener_instance(), &client);
+
+        wl_surface* trigger = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(trigger != nullptr, "failed to create info test trigger surface");
+        if (trigger == nullptr) {
+            return;
+        }
+
+        bool null_info_rejected = false;
+        bool zero_id_rejected = false;
+        bool unknown_id_rejected = false;
+        bool max_id_rejected = false;
+        const auto invalid_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                WmToplevelInfo scratch{};
+                null_info_rejected = !wlr_bridge_toplevel_get_info(bridge, 1, nullptr);
+                zero_id_rejected = !wlr_bridge_toplevel_get_info(bridge, 0, &scratch);
+                unknown_id_rejected =
+                    !wlr_bridge_toplevel_get_info(bridge, 0xdeadbeefULL, &scratch);
+                max_id_rejected =
+                    !wlr_bridge_toplevel_get_info(bridge, UINT64_MAX, &scratch);
+                return true;
+            },
+            "invalid toplevel_get_info checks on event loop");
+        CHECK_MSG(invalid_ran.has_value(),
+                  "failed to run invalid toplevel_get_info checks on event-loop thread");
+        CHECK_MSG(null_info_rejected, "toplevel_get_info must reject null info pointer");
+        CHECK_MSG(zero_id_rejected, "toplevel_get_info must reject id 0");
+        CHECK_MSG(unknown_id_rejected, "toplevel_get_info must reject unknown id");
+        CHECK_MSG(max_id_rejected, "toplevel_get_info must reject UINT64_MAX id");
+
+        const int32_t buffer_width = 400;
+        const int32_t buffer_height = 300;
+        ShmBuffer shm;
+        CHECK_MSG(create_shm_buffer(temp, client.shm, buffer_width, buffer_height, &shm),
+                  "failed to create shm buffer for info test");
+        if (shm.buffer == nullptr) {
+            return;
+        }
+
+        ToplevelState toplevel;
+        toplevel.surface = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(toplevel.surface != nullptr, "failed to create info test surface");
+        if (toplevel.surface == nullptr) {
+            return;
+        }
+        wl_surface_add_listener(toplevel.surface, &surface_listener(), nullptr);
+        toplevel.xdg_surface =
+            xdg_wm_base_get_xdg_surface(client.wm_base, toplevel.surface);
+        CHECK_MSG(toplevel.xdg_surface != nullptr,
+                  "failed to create info test xdg_surface");
+        if (toplevel.xdg_surface == nullptr) {
+            return;
+        }
+        xdg_surface_add_listener(toplevel.xdg_surface, &xdg_surface_listener_instance(),
+                                 &toplevel);
+        toplevel.xdg_toplevel = xdg_surface_get_toplevel(toplevel.xdg_surface);
+        CHECK_MSG(toplevel.xdg_toplevel != nullptr,
+                  "failed to create info test toplevel");
+        if (toplevel.xdg_toplevel == nullptr) {
+            return;
+        }
+        xdg_toplevel_add_listener(toplevel.xdg_toplevel,
+                                  &xdg_toplevel_listener_instance(), &toplevel);
+
+        xdg_toplevel_set_title(toplevel.xdg_toplevel, "Info Window");
+        xdg_toplevel_set_app_id(toplevel.xdg_toplevel, "ethics.info.test");
+        xdg_toplevel_set_min_size(toplevel.xdg_toplevel, 320, 200);
+        xdg_toplevel_set_max_size(toplevel.xdg_toplevel, 1280, 800);
+        wl_surface_commit(toplevel.surface);
+        const bool initial_configured = client_wait(
+            client.display,
+            [&]() {
+                return toplevel.configure_count > 0 &&
+                       toplevel.surface_configure_count > 0;
+            },
+            "initial configure for info test toplevel");
+        CHECK_MSG(initial_configured,
+                  "timeout waiting for initial info test configure");
+        if (!initial_configured) {
+            return;
+        }
+        CHECK_MSG(toplevel.configure_serial != 0,
+                  "info test initial configure serial must be nonzero");
+        xdg_surface_ack_configure(toplevel.xdg_surface, toplevel.configure_serial);
+
+        size_t mark = event_count(harness);
+        xdg_surface_set_window_geometry(toplevel.xdg_surface, 10, 20, 300, 250);
+        wl_surface_attach(toplevel.surface, shm.buffer, 0, 0);
+        wl_surface_damage(toplevel.surface, 0, 0, buffer_width, buffer_height);
+        wl_surface_commit(toplevel.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after info test map commit failed");
+        auto map_ev = wait_new_event(harness, mark, WM_EVENT_SURFACE_MAP, {},
+                                     "info test surface map event");
+        if (!map_ev.has_value()) {
+            return;
+        }
+        const uint64_t toplevel_id = map_ev->id;
+        CHECK_MSG(toplevel_id != 0, "info test toplevel id must be nonzero");
+
+        WmToplevelInfo info{};
+        std::memset(&info, 0x5A, sizeof(info));
+        const auto info_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_toplevel_get_info(bridge, toplevel_id, &info);
+            },
+            "toplevel_get_info for live toplevel on event loop");
+        CHECK_MSG(info_ran.has_value(),
+                  "toplevel_get_info did not run on event-loop thread");
+        CHECK_MSG(info_ran.has_value() && *info_ran,
+                  "toplevel_get_info must succeed for live toplevel");
+        if (info_ran.has_value() && *info_ran) {
+            CHECK_MSG(info.toplevel_id == toplevel_id,
+                      "toplevel_get_info toplevel_id mismatch");
+            CHECK_MSG(std::string(info.title) == "Info Window",
+                      "toplevel_get_info title mismatch: '" +
+                          std::string(info.title) + "'");
+            CHECK_MSG(std::string(info.app_id) == "ethics.info.test",
+                      "toplevel_get_info app_id mismatch: '" +
+                          std::string(info.app_id) + "'");
+            CHECK_MSG(info.x == 10,
+                      "toplevel_get_info x must be 10, got " +
+                          std::to_string(info.x));
+            CHECK_MSG(info.y == 20,
+                      "toplevel_get_info y must be 20, got " +
+                          std::to_string(info.y));
+            CHECK_MSG(info.width == 300,
+                      "toplevel_get_info width must be 300, got " +
+                          std::to_string(info.width));
+            CHECK_MSG(info.height == 250,
+                      "toplevel_get_info height must be 250, got " +
+                          std::to_string(info.height));
+            CHECK_MSG(info.min_width == 320,
+                      "toplevel_get_info min_width must be 320, got " +
+                          std::to_string(info.min_width));
+            CHECK_MSG(info.min_height == 200,
+                      "toplevel_get_info min_height must be 200, got " +
+                          std::to_string(info.min_height));
+            CHECK_MSG(info.max_width == 1280,
+                      "toplevel_get_info max_width must be 1280, got " +
+                          std::to_string(info.max_width));
+            CHECK_MSG(info.max_height == 800,
+                      "toplevel_get_info max_height must be 800, got " +
+                          std::to_string(info.max_height));
+        }
+
+        const std::string long_title(400, 'T');
+        const std::string expected_title = long_title.substr(0, 255);
+        const std::string long_app_id(300, 'A');
+        const std::string expected_app_id = long_app_id.substr(0, 127);
+        xdg_toplevel_set_title(toplevel.xdg_toplevel, long_title.c_str());
+        xdg_toplevel_set_app_id(toplevel.xdg_toplevel, long_app_id.c_str());
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after long title/app_id for info test failed");
+
+        WmToplevelInfo long_info{};
+        std::memset(&long_info, 0x5A, sizeof(long_info));
+        const auto long_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                return wlr_bridge_toplevel_get_info(bridge, toplevel_id, &long_info);
+            },
+            "toplevel_get_info with long title/app_id on event loop");
+        CHECK_MSG(long_ran.has_value(),
+                  "long title toplevel_get_info did not run on event-loop thread");
+        CHECK_MSG(long_ran.has_value() && *long_ran,
+                  "toplevel_get_info must succeed with long title/app_id");
+        if (long_ran.has_value() && *long_ran) {
+            CHECK_MSG(long_info.toplevel_id == toplevel_id,
+                      "long title toplevel_get_info id mismatch");
+            CHECK_MSG(strnlen(long_info.title, sizeof(long_info.title)) == 255,
+                      "long title must be truncated to 255 bytes");
+            CHECK_MSG(long_info.title[255] == '\0',
+                      "long title must be NUL-terminated at index 255");
+            CHECK_MSG(long_info.title[0] == 'T' && long_info.title[254] == 'T',
+                      "long title must keep the expected prefix");
+            CHECK_MSG(std::string(long_info.title) == expected_title,
+                      "long title must equal the truncated requested title");
+            CHECK_MSG(strnlen(long_info.app_id, sizeof(long_info.app_id)) == 127,
+                      "long app_id must be truncated to 127 bytes");
+            CHECK_MSG(long_info.app_id[127] == '\0',
+                      "long app_id must be NUL-terminated at index 127");
+            CHECK_MSG(long_info.app_id[126] == 'A',
+                      "long app_id must keep the expected prefix");
+            CHECK_MSG(std::string(long_info.app_id) == expected_app_id,
+                      "long app_id must equal the truncated requested app_id");
+        }
+
+        xdg_toplevel_destroy(toplevel.xdg_toplevel);
+        toplevel.xdg_toplevel = nullptr;
+        xdg_surface_destroy(toplevel.xdg_surface);
+        toplevel.xdg_surface = nullptr;
+        wl_surface_destroy(toplevel.surface);
+        toplevel.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after info test toplevel destroy failed");
+
+        bool stale_rejected = false;
+        const auto stale_ran = run_on_event_loop(
+            harness, client.display, trigger,
+            [&](WlrBridge* bridge) {
+                WmToplevelInfo scratch{};
+                stale_rejected =
+                    !wlr_bridge_toplevel_get_info(bridge, toplevel_id, &scratch);
+                return stale_rejected;
+            },
+            "stale id toplevel_get_info on event loop");
+        CHECK_MSG(stale_ran.has_value(),
+                  "stale toplevel_get_info did not run on event-loop thread");
+        CHECK_MSG(stale_rejected,
+                  "toplevel_get_info must reject destroyed toplevel id");
+
+        wl_surface_destroy(trigger);
+    }
+
+    runner.stop();
+    CHECK_MSG(runner.rc == 0,
+              "wlr_bridge_run must return 0 after terminate in info test, got " +
+                  std::to_string(runner.rc));
+}
+
 } // namespace
 
 int main() {
     test_xdg_shell_toplevel_lifecycle();
     test_xdg_shell_toplevel_requests();
     test_xdg_shell_toplevel_configure_close();
+    test_xdg_shell_toplevel_info();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

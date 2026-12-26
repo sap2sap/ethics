@@ -73,6 +73,15 @@ typedef struct { uint64_t toplevel_id; uint32_t serial; uint32_t edges; } WmTopl
 typedef struct { uint64_t toplevel_id; } WmToplevelStateEvent;
 typedef struct { uint64_t toplevel_id; char title[256]; } WmToplevelTitleEvent;
 typedef struct { uint64_t toplevel_id; char app_id[128]; } WmToplevelAppIdEvent;
+typedef struct {
+    uint64_t toplevel_id;
+    char title[256];
+    char app_id[128];
+    int32_t x, y;
+    uint32_t width, height;
+    uint32_t min_width, min_height;
+    uint32_t max_width, max_height;
+} WmToplevelInfo;
 WlrBridge *wlr_bridge_create(WmEventFn, void*);
 bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name);
 void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void *userdata);
@@ -80,6 +89,7 @@ bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
 bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *info);
 bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id, WmSurfaceInfo *info);
+bool wlr_bridge_toplevel_get_info(WlrBridge *bridge, uint64_t toplevel_id, WmToplevelInfo *info);
 bool wlr_bridge_output_schedule_frame(WlrBridge *bridge, WmOutputId id);
 bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id, float scale);
 bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t transform);

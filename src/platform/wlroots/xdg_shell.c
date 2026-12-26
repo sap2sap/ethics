@@ -376,3 +376,38 @@ bool wlr_bridge_toplevel_close(WlrBridge *bridge, uint64_t toplevel_id) {
 	wlr_xdg_toplevel_send_close(toplevel);
 	return true;
 }
+
+static uint32_t wm_bridge_toplevel_clamp_dimension(int32_t value) {
+	return value < 0 ? 0u : (uint32_t)value;
+}
+
+bool wlr_bridge_toplevel_get_info(WlrBridge *bridge, uint64_t toplevel_id,
+		WmToplevelInfo *info) {
+	if (bridge == NULL || info == NULL) {
+		return false;
+	}
+	struct wlr_xdg_toplevel *toplevel =
+		wm_bridge_live_toplevel(bridge, toplevel_id);
+	if (toplevel == NULL || toplevel->base == NULL) {
+		return false;
+	}
+	*info = (WmToplevelInfo){0};
+	info->toplevel_id = toplevel_id;
+	wm_bridge_copy_text(info->title, sizeof(info->title), toplevel->title);
+	wm_bridge_copy_text(info->app_id, sizeof(info->app_id),
+		toplevel->app_id);
+	const struct wlr_box *geometry = &toplevel->base->geometry;
+	info->x = geometry->x;
+	info->y = geometry->y;
+	info->width = wm_bridge_toplevel_clamp_dimension(geometry->width);
+	info->height = wm_bridge_toplevel_clamp_dimension(geometry->height);
+	info->min_width =
+		wm_bridge_toplevel_clamp_dimension(toplevel->current.min_width);
+	info->min_height =
+		wm_bridge_toplevel_clamp_dimension(toplevel->current.min_height);
+	info->max_width =
+		wm_bridge_toplevel_clamp_dimension(toplevel->current.max_width);
+	info->max_height =
+		wm_bridge_toplevel_clamp_dimension(toplevel->current.max_height);
+	return true;
+}
