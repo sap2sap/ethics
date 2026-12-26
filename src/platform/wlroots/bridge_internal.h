@@ -75,6 +75,9 @@ struct wl_display *wm_bridge_display(WlrBridge *bridge);
 bool wm_bridge_backend_init(WlrBridge *bridge);
 void wm_bridge_backend_finish(WlrBridge *bridge);
 
+bool wm_bridge_output_init(WlrBridge *bridge);
+void wm_bridge_output_finish(WlrBridge *bridge);
+
 bool wm_bridge_renderer_init(WlrBridge *bridge);
 void wm_bridge_renderer_finish(WlrBridge *bridge);
 

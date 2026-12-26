@@ -27,16 +27,6 @@ static const char *wm_bridge_input_type_name(enum wlr_input_device_type type) {
 	}
 }
 
-WM_LISTENER_CALLBACK(wm_bridge_handle_new_output) {
-	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_output);
-	struct wlr_output *output = data;
-	if (bridge == NULL || output == NULL) {
-		return;
-	}
-	const char *name = output->name != NULL ? output->name : "<unnamed>";
-	wm_log_c(WM_LOG_C_DEBUG, "backend", "new output: %s", name);
-}
-
 WM_LISTENER_CALLBACK(wm_bridge_handle_new_input) {
 	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_input);
 	struct wlr_input_device *device = data;
@@ -66,10 +56,18 @@ bool wm_bridge_backend_init(WlrBridge *bridge) {
 
 	bridge->backend = backend;
 	bridge->session = session;
-	WM_LISTENER_ATTACH(&bridge->new_output, &backend->events.new_output,
-		wm_bridge_handle_new_output);
 	WM_LISTENER_ATTACH(&bridge->new_input, &backend->events.new_input,
 		wm_bridge_handle_new_input);
+	if (!wm_bridge_output_init(bridge)) {
+		WM_LISTENER_DETACH(&bridge->new_input);
+		wlr_backend_destroy(backend);
+		bridge->backend = NULL;
+		bridge->session = NULL;
+		if (session != NULL) {
+			wlr_session_destroy(session);
+		}
+		return false;
+	}
 
 	wm_log_c(WM_LOG_C_DEBUG, "backend", "backend autocreated%s",
 		session != NULL ? " with session" : " without session");
@@ -81,7 +79,7 @@ void wm_bridge_backend_finish(WlrBridge *bridge) {
 		return;
 	}
 	if (bridge->backend != NULL) {
-		WM_LISTENER_DETACH(&bridge->new_output);
+		wm_bridge_output_finish(bridge);
 		WM_LISTENER_DETACH(&bridge->new_input);
 		wlr_backend_destroy(bridge->backend);
 		bridge->backend = NULL;
