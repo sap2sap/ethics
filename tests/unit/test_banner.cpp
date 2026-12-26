@@ -244,7 +244,8 @@ struct ChildResult {
 
 ChildResult run_command(const std::vector<std::string>& args,
                         const std::filesystem::path& runtime_dir,
-                        const std::string& socket_name) {
+                        const std::string& socket_name,
+                        int stop_signal = SIGTERM) {
     ChildResult result;
     int pipefd[2];
     if (::pipe(pipefd) != 0) {
@@ -323,7 +324,7 @@ ChildResult run_command(const std::vector<std::string>& args,
         result.socket_exists =
             ::stat(socket_path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode);
     }
-    result.stop_sent = ::kill(pid, SIGTERM) == 0;
+    result.stop_sent = ::kill(pid, stop_signal) == 0;
 
     for (;;) {
         const ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
@@ -499,6 +500,39 @@ void test_cli_broken_config(const std::filesystem::path& dir) {
     CHECK_EQ("cli broken config output", stripped, expected);
 }
 
+void test_cli_sigint(const std::filesystem::path& dir) {
+    CHECK_MSG(::access("./build/ethics", X_OK) == 0,
+              "missing executable ./build/ethics (run from repo root)");
+    if (::access("./build/ethics", X_OK) != 0) {
+        return;
+    }
+
+    const std::filesystem::path config_path = dir / "sigint.toml";
+    CHECK_MSG(write_text(config_path, "[layout]\n"), "failed to write sigint.toml");
+
+    const std::filesystem::path runtime_dir = dir / "runtime-sigint";
+    std::error_code ec;
+    std::filesystem::create_directory(runtime_dir, ec);
+    CHECK_MSG(std::filesystem::is_directory(runtime_dir),
+              "failed to create temp XDG_RUNTIME_DIR for SIGINT test");
+    ::chmod(runtime_dir.c_str(), 0700);
+
+    const std::string socket_name =
+        "ethics-sigint-test-" + std::to_string(static_cast<long long>(::getpid()));
+    const ChildResult result = run_command(
+        {"./build/ethics", "--config", config_path.string(), "--socket", socket_name},
+        runtime_dir, socket_name, SIGINT);
+
+    CHECK(result.pid > 0);
+    CHECK_MSG(result.ready, "CLI did not reach server-ready banner before SIGINT timeout");
+    CHECK_MSG(result.socket_exists,
+              "server did not create wayland socket in XDG_RUNTIME_DIR");
+    CHECK_MSG(result.stop_sent, "server process was not alive for SIGINT");
+    CHECK_MSG(result.status != -1 && WIFEXITED(result.status) &&
+                  WEXITSTATUS(result.status) == 0,
+              "expected server process to exit cleanly with status 0 on SIGINT");
+}
+
 } // namespace
 
 int main() {
@@ -517,6 +551,7 @@ int main() {
     test_broken_banner();
     test_xdg_runtime_tail();
     test_cli_broken_config(temp.path);
+    test_cli_sigint(temp.path);
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

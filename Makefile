@@ -40,6 +40,8 @@ endif
 PKGS := wlroots-0.20 wayland-server xkbcommon pixman-1 egl glesv2 $(WLR_OPTIONAL_PKGS)
 PKG_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(PKGS))
 PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
+WAYLAND_CLIENT_CFLAGS := $(shell $(PKG_CONFIG) --cflags wayland-client)
+WAYLAND_CLIENT_LIBS := $(shell $(PKG_CONFIG) --libs wayland-client)
 
 TOML_CPPFLAGS := -isystem third_party
 TOML_LIBS :=
@@ -52,7 +54,7 @@ CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(MOD_DEFINES) $(SAN_FLAGS) $(
 LDFLAGS := $(SAN_FLAGS)
 LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 
-CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp
+CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/lsan.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp
 INPUT_CPP_SOURCES ?=
 RENDER_BASE_CPP_SOURCES ?=
 WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/renderer.c src/platform/wlroots/compositor.c
@@ -115,16 +117,22 @@ TEST_BANNER_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filt
 TEST_SERVER_SOURCE := tests/unit/test_server.cpp
 TEST_SERVER_BIN := $(BUILD_DIR)/tests/test_server
 TEST_SERVER_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_SERVER_SOURCE)))
-TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS)
+TEST_PROBE_SOURCE := tests/integration/probe_globals.c
+TEST_PROBE_BIN := $(BUILD_DIR)/tests/probe_globals
+TEST_PROBE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE_SOURCE)))
+TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_PROBE_OBJECTS)
 TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN)
 TEST_DEPS = $(TEST_OBJECTS:.o=.d)
 
 BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
+PROBE_TARGET = $(if $(wildcard $(TEST_PROBE_SOURCE)),$(TEST_PROBE_BIN),)
 
 .PHONY: all clean test
-all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET)
+all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(OBJECTS) $(BIN_TARGET) $(PROBE_TARGET)
 
 $(OBJECTS) $(TEST_OBJECTS): $(MODULES_H)
+
+$(OBJ_DIR)/$(TEST_PROBE_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS)
 
 $(BUILD_DIR):
 	$(Q)mkdir -p $@
@@ -172,6 +180,12 @@ ifneq ($(wildcard $(TEST_SERVER_SOURCE)),)
 $(TEST_SERVER_BIN): $(TEST_SERVER_OBJECTS)
 	$(Q)mkdir -p $(@D)
 	$(Q)$(CXX) $(LDFLAGS) $(TEST_SERVER_OBJECTS) -o $@ $(LDLIBS)
+endif
+
+ifneq ($(wildcard $(TEST_PROBE_SOURCE)),)
+$(TEST_PROBE_BIN): $(TEST_PROBE_OBJECTS)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CC) $(LDFLAGS) $(TEST_PROBE_OBJECTS) -o $@ $(WAYLAND_CLIENT_LIBS)
 endif
 
 -include $(DEPS) $(TEST_DEPS)
