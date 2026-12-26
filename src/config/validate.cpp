@@ -1,5 +1,6 @@
 #include "wm/config/validate.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -65,6 +66,42 @@ std::optional<double> read_number(const toml::table& table, std::string_view sec
     std::optional<double> value = node->value<double>();
     if (!value.has_value()) {
         push_error(*node, key, "expected a number", errors);
+    }
+    return value;
+}
+
+std::optional<bool> read_bool(const toml::table& table, std::string_view section,
+                              std::string_view field, std::vector<ConfigError>& errors) {
+    const toml::node* node = table.get(field);
+    if (node == nullptr) {
+        return std::nullopt;
+    }
+    const std::string key = std::string(section) + "." + std::string(field);
+    if (!node->is_boolean()) {
+        push_error(*node, key, "expected a boolean", errors);
+        return std::nullopt;
+    }
+    std::optional<bool> value = node->value<bool>();
+    if (!value.has_value()) {
+        push_error(*node, key, "expected a boolean", errors);
+    }
+    return value;
+}
+
+std::optional<int64_t> read_integer(const toml::table& table, std::string_view section,
+                                    std::string_view field, std::vector<ConfigError>& errors) {
+    const toml::node* node = table.get(field);
+    if (node == nullptr) {
+        return std::nullopt;
+    }
+    const std::string key = std::string(section) + "." + std::string(field);
+    if (!node->is_integer()) {
+        push_error(*node, key, "expected an integer", errors);
+        return std::nullopt;
+    }
+    std::optional<int64_t> value = node->value<int64_t>();
+    if (!value.has_value()) {
+        push_error(*node, key, "expected an integer", errors);
     }
     return value;
 }
@@ -147,6 +184,89 @@ void validate_camera(const toml::table& root, Config& out, std::vector<ConfigErr
         out.camera.zoom_anchor = zoom_anchor.value();
     } else if (camera->get("zoom_anchor") != nullptr) {
         out.camera.zoom_anchor = defaults.zoom_anchor;
+    }
+}
+
+void validate_animation(const toml::table& root, Config& out, std::vector<ConfigError>& errors) {
+    const toml::table* animation = section_table(root, "animation", errors);
+    if (animation == nullptr) {
+        return;
+    }
+
+    const AnimationConfig defaults = Config{}.animation;
+    const std::optional<bool> enabled = read_bool(*animation, "animation", "enabled", errors);
+    const std::optional<int64_t> duration =
+        read_integer(*animation, "animation", "duration_ms", errors);
+
+    bool duration_valid = false;
+    if (duration.has_value()) {
+        if (duration.value() < 0 || duration.value() > 5000) {
+            push_error(*animation->get("duration_ms"), "animation.duration_ms",
+                        "must be between 0 and 5000", errors);
+        } else {
+            duration_valid = true;
+        }
+    }
+
+    if (enabled.has_value()) {
+        out.animation.enabled = enabled.value();
+    } else if (animation->get("enabled") != nullptr) {
+        out.animation.enabled = defaults.enabled;
+    }
+    if (duration_valid) {
+        out.animation.duration_ms = static_cast<int>(duration.value());
+    } else if (animation->get("duration_ms") != nullptr) {
+        out.animation.duration_ms = defaults.duration_ms;
+    }
+}
+
+void validate_render(const toml::table& root, Config& out, std::vector<ConfigError>& errors) {
+    const toml::table* render = section_table(root, "render", errors);
+    if (render == nullptr) {
+        return;
+    }
+
+    const RenderConfig defaults = Config{}.render;
+    const std::optional<bool> rounding = read_bool(*render, "render", "rounding", errors);
+    const std::optional<bool> shadows = read_bool(*render, "render", "shadows", errors);
+    const std::optional<bool> gradient_border =
+        read_bool(*render, "render", "gradient_border", errors);
+    const std::optional<bool> blur = read_bool(*render, "render", "blur", errors);
+
+    if (rounding.has_value()) {
+        out.render.rounding = rounding.value();
+    } else if (render->get("rounding") != nullptr) {
+        out.render.rounding = defaults.rounding;
+    }
+    if (shadows.has_value()) {
+        out.render.shadows = shadows.value();
+    } else if (render->get("shadows") != nullptr) {
+        out.render.shadows = defaults.shadows;
+    }
+    if (gradient_border.has_value()) {
+        out.render.gradient_border = gradient_border.value();
+    } else if (render->get("gradient_border") != nullptr) {
+        out.render.gradient_border = defaults.gradient_border;
+    }
+    if (blur.has_value()) {
+        out.render.blur = blur.value();
+    } else if (render->get("blur") != nullptr) {
+        out.render.blur = defaults.blur;
+    }
+}
+
+void validate_ipc(const toml::table& root, Config& out, std::vector<ConfigError>& errors) {
+    const toml::table* ipc = section_table(root, "ipc", errors);
+    if (ipc == nullptr) {
+        return;
+    }
+
+    const IpcConfig defaults = Config{}.ipc;
+    const std::optional<bool> enabled = read_bool(*ipc, "ipc", "enabled", errors);
+    if (enabled.has_value()) {
+        out.ipc.enabled = enabled.value();
+    } else if (ipc->get("enabled") != nullptr) {
+        out.ipc.enabled = defaults.enabled;
     }
 }
 

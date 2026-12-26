@@ -10,5 +10,8 @@ namespace wm {
 
 void validate_layout(const toml::table& root, Config& out, std::vector<ConfigError>& errors);
 void validate_camera(const toml::table& root, Config& out, std::vector<ConfigError>& errors);
+void validate_animation(const toml::table& root, Config& out, std::vector<ConfigError>& errors);
+void validate_render(const toml::table& root, Config& out, std::vector<ConfigError>& errors);
+void validate_ipc(const toml::table& root, Config& out, std::vector<ConfigError>& errors);
 
 } // namespace wm
