@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -174,6 +175,91 @@ static void wm_bridge_output_enable_commit(struct wlr_output *output) {
 	wlr_output_state_finish(&state);
 }
 
+static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
+		WmOutputEvent *event) {
+	struct wlr_output *output = state->output;
+	*event = (WmOutputEvent){0};
+	event->id = state->id;
+	event->name[0] = '\0';
+	if (output->name != NULL) {
+		snprintf(event->name, sizeof(event->name), "%s", output->name);
+	}
+	event->x = 0;
+	event->y = 0;
+	event->width = output->width > 0 ? (uint32_t)output->width : 0u;
+	event->height = output->height > 0 ? (uint32_t)output->height : 0u;
+	event->scale = output->scale > 0.0f
+		? (int32_t)(output->scale + 0.5f)
+		: 1;
+	event->transform = (uint32_t)output->transform;
+}
+
+static void wm_bridge_output_detach(WmBridgeOutput *state) {
+	WM_LISTENER_DETACH(&state->frame);
+	WM_LISTENER_DETACH(&state->request_state);
+	WM_LISTENER_DETACH(&state->destroy);
+	wl_list_remove(&state->link);
+	wl_list_init(&state->link);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_output_frame) {
+	(void)data;
+	WmBridgeOutput *state = wl_container_of(listener, state, frame);
+	WlrBridge *bridge = state->bridge;
+	WmOutputEvent event;
+	wm_bridge_output_fill_event(state, &event);
+	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_OUTPUT_FRAME, state->id, event);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_output_request_state) {
+	WmBridgeOutput *state = wl_container_of(listener, state, request_state);
+	struct wlr_output_event_request_state *event = data;
+	if (state == NULL || event == NULL || event->state == NULL ||
+			event->output == NULL) {
+		return;
+	}
+	if (!wlr_output_commit_state(event->output, event->state)) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"failed to apply requested state on %s",
+			event->output->name != NULL ? event->output->name : "<unnamed>");
+	}
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_output_destroy) {
+	(void)data;
+	WmBridgeOutput *state = wl_container_of(listener, state, destroy);
+	WlrBridge *bridge = state->bridge;
+	WmOutputEvent event;
+	wm_bridge_output_fill_event(state, &event);
+	WM_BRIDGE_EMIT_POD(bridge, WM_EVENT_OUTPUT_REMOVED, state->id, event);
+	wm_id_table_free(&bridge->output_ids, state->id);
+	wm_bridge_output_detach(state);
+	free(state);
+}
+
+static WmBridgeOutput *wm_bridge_output_create(WlrBridge *bridge,
+		struct wlr_output *output) {
+	WmBridgeOutput *state = calloc(1, sizeof(*state));
+	if (state == NULL) {
+		return NULL;
+	}
+	state->bridge = bridge;
+	state->output = output;
+	wl_list_init(&state->link);
+	if (!wm_id_table_alloc(&bridge->output_ids, state, &state->id)) {
+		free(state);
+		return NULL;
+	}
+	wl_list_insert(bridge->outputs.prev, &state->link);
+	WM_LISTENER_ATTACH(&state->frame, &output->events.frame,
+		wm_bridge_handle_output_frame);
+	WM_LISTENER_ATTACH(&state->request_state, &output->events.request_state,
+		wm_bridge_handle_output_request_state);
+	WM_LISTENER_ATTACH(&state->destroy, &output->events.destroy,
+		wm_bridge_handle_output_destroy);
+	return state;
+}
+
 WM_LISTENER_CALLBACK(wm_bridge_handle_new_output) {
 	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_output);
 	struct wlr_output *output = data;
@@ -184,6 +270,11 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_output) {
 	if (!wlr_output_init_render(output, bridge->allocator, bridge->renderer)) {
 		wm_log_c(WM_LOG_C_ERROR, "output",
 			"failed to initialize render for output %s", name);
+		return;
+	}
+	if (wm_bridge_output_create(bridge, output) == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "output",
+			"failed to register output %s", name);
 		return;
 	}
 	wm_log_c(WM_LOG_C_DEBUG, "output", "new output: %s", name);
@@ -217,4 +308,11 @@ void wm_bridge_output_finish(WlrBridge *bridge) {
 		bridge->headless_idle = NULL;
 	}
 	WM_LISTENER_DETACH(&bridge->new_output);
+	WmBridgeOutput *state;
+	WmBridgeOutput *tmp;
+	wl_list_for_each_safe(state, tmp, &bridge->outputs, link) {
+		wm_id_table_free(&bridge->output_ids, state->id);
+		wm_bridge_output_detach(state);
+		free(state);
+	}
 }

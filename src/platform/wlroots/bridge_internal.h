@@ -37,6 +37,7 @@ struct wlr_allocator;
 struct wlr_compositor;
 struct wlr_subcompositor;
 struct wlr_data_device_manager;
+struct wlr_output;
 
 typedef struct WmIdTable {
 	void **values;
@@ -45,6 +46,16 @@ typedef struct WmIdTable {
 	uint32_t capacity;
 	uint32_t count;
 } WmIdTable;
+
+typedef struct WmBridgeOutput {
+	struct wl_list link;
+	WlrBridge *bridge;
+	struct wlr_output *output;
+	uint64_t id;
+	struct wl_listener frame;
+	struct wl_listener request_state;
+	struct wl_listener destroy;
+} WmBridgeOutput;
 
 struct WlrBridge {
 	WmEventFn event_fn;
@@ -65,6 +76,8 @@ struct WlrBridge {
 	struct wlr_data_device_manager *data_device_manager;
 	struct wl_listener new_output;
 	struct wl_listener new_input;
+	struct wl_list outputs;
+	WmIdTable output_ids;
 	struct wl_event_source *headless_idle;
 	struct wlr_backend *headless_backend;
 	struct wl_event_source *sigint_source;
