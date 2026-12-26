@@ -15,6 +15,7 @@
 #include <wlr/render/swapchain.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
 
 #include "wm/util/log_c.h"
 
@@ -621,6 +622,16 @@ bool wm_bridge_output_init(WlrBridge *bridge) {
 		return false;
 	}
 	bridge->output_layout = layout;
+	struct wlr_xdg_output_manager_v1 *xdg_output_manager =
+		wlr_xdg_output_manager_v1_create(bridge->display, layout);
+	if (xdg_output_manager == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "output",
+			"failed to create xdg output manager global");
+		wlr_output_layout_destroy(layout);
+		bridge->output_layout = NULL;
+		return false;
+	}
+	bridge->xdg_output_manager = xdg_output_manager;
 	WM_LISTENER_ATTACH(&bridge->new_output, &bridge->backend->events.new_output,
 		wm_bridge_handle_new_output);
 	bridge->headless_backend = wm_bridge_headless_backend(bridge->backend);
@@ -648,6 +659,7 @@ void wm_bridge_output_finish(WlrBridge *bridge) {
 		wlr_output_layout_destroy(bridge->output_layout);
 		bridge->output_layout = NULL;
 	}
+	bridge->xdg_output_manager = NULL;
 	WmBridgeOutput *state;
 	WmBridgeOutput *tmp;
 	wl_list_for_each_safe(state, tmp, &bridge->outputs, link) {
