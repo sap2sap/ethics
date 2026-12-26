@@ -28,6 +28,7 @@
 	} while (0)
 
 #define WM_BRIDGE_POD_MAX_SIZE 256u
+#define WM_BRIDGE_SOCKET_NAME_MAX 128u
 
 struct wlr_backend;
 struct wlr_renderer;
@@ -48,6 +49,8 @@ typedef struct WmIdTable {
 struct WlrBridge {
 	WmEventFn event_fn;
 	void *userdata;
+	bool started;
+	char socket_name[WM_BRIDGE_SOCKET_NAME_MAX];
 	struct wl_display *display;
 	struct wl_event_loop *event_loop;
 	struct wlr_backend *backend;

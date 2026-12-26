@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "bridge_internal.h"
 
 #include <stdarg.h>
@@ -6,6 +8,7 @@
 #include <string.h>
 
 #include <wayland-server-core.h>
+#include <wlr/backend.h>
 #include <wlr/util/log.h>
 
 #include "wm/util/log_c.h"
@@ -136,6 +139,76 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 		return NULL;
 	}
 	return bridge;
+}
+
+bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name) {
+	if (bridge == NULL) {
+		return false;
+	}
+	if (bridge->started) {
+		return false;
+	}
+	if (name == NULL || name[0] == '\0') {
+		bridge->socket_name[0] = '\0';
+		return true;
+	}
+	size_t length = strlen(name);
+	if (length >= sizeof(bridge->socket_name)) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"wayland socket name too long (max %zu chars)",
+			sizeof(bridge->socket_name) - 1u);
+		return false;
+	}
+	memcpy(bridge->socket_name, name, length + 1u);
+	return true;
+}
+
+bool wlr_bridge_start(WlrBridge *bridge) {
+	if (bridge == NULL || bridge->display == NULL ||
+			bridge->backend == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"start requires bridge, display and backend");
+		return false;
+	}
+	if (bridge->started) {
+		return true;
+	}
+
+	const char *socket_name = NULL;
+	if (bridge->socket_name[0] != '\0') {
+		if (wl_display_add_socket(bridge->display, bridge->socket_name) != 0) {
+			wm_log_c(WM_LOG_C_ERROR, "bridge",
+				"failed to add wayland socket '%s'",
+				bridge->socket_name);
+			return false;
+		}
+		socket_name = bridge->socket_name;
+	} else {
+		socket_name = wl_display_add_socket_auto(bridge->display);
+		if (socket_name == NULL) {
+			wm_log_c(WM_LOG_C_ERROR, "bridge",
+				"failed to add automatic wayland socket");
+			return false;
+		}
+	}
+
+	if (!wlr_backend_start(bridge->backend)) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"failed to start backend");
+		return false;
+	}
+
+	if (setenv("WAYLAND_DISPLAY", socket_name, 1) != 0) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"failed to export WAYLAND_DISPLAY for socket '%s'",
+			socket_name);
+		return false;
+	}
+
+	bridge->started = true;
+	wm_log_c(WM_LOG_C_DEBUG, "bridge",
+		"started with wayland socket '%s'", socket_name);
+	return true;
 }
 
 void wlr_bridge_destroy(WlrBridge *bridge) {

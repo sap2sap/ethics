@@ -48,6 +48,7 @@ typedef struct { uint32_t time_msec; double x, y; double dx, dy; } WmPointerMoti
 typedef struct { uint32_t time_msec; uint32_t button; bool pressed; double x, y; } WmPointerButtonEvent;
 typedef struct { uint32_t time_msec; uint32_t axis; double value; double x, y; } WmPointerAxisEvent;
 WlrBridge *wlr_bridge_create(WmEventFn, void*);
+bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name);
 bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
 int wlr_bridge_run(WlrBridge*);
