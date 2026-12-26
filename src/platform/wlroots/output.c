@@ -1,7 +1,9 @@
 #include "bridge_internal.h"
 
 #include <errno.h>
+#include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,9 @@
 #define WM_HEADLESS_DEFAULT_WIDTH 1024u
 #define WM_HEADLESS_DEFAULT_HEIGHT 768u
 #define WM_HEADLESS_MAX_DIMENSION 16384u
+#define WM_OUTPUT_MAX_MODE_DIMENSION 16384u
+#define WM_OUTPUT_SCALE_MIN 0.5f
+#define WM_OUTPUT_SCALE_MAX 16.0f
 
 static bool wm_bridge_parse_unsigned(const char *text, unsigned long max,
 		unsigned long *out) {
@@ -248,6 +253,206 @@ bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id,
 	return true;
 }
 
+static WmBridgeOutput *wm_bridge_output_lookup(WlrBridge *bridge,
+		WmOutputId id, const char *what) {
+	if (bridge == NULL) {
+		return NULL;
+	}
+	void *value = NULL;
+	if (!wm_id_table_validate(&bridge->output_ids, id, &value) ||
+			value == NULL) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"ignoring %s request for unknown output %" PRIu64, what, id);
+		return NULL;
+	}
+	WmBridgeOutput *state = value;
+	if (state->output == NULL) {
+		return NULL;
+	}
+	return state;
+}
+
+static bool wm_bridge_output_commit_request(WmBridgeOutput *state,
+		struct wlr_output_state *pending, const char *what) {
+	struct wlr_output *output = state->output;
+	bool ok = false;
+	if (!wlr_output_test_state(output, pending)) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"rejected %s request on %s", what,
+			wm_bridge_output_name(output));
+		goto out;
+	}
+	if (!wm_bridge_output_configure_swapchain(state, pending)) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"cannot apply %s request on %s: swapchain configure failed",
+			what, wm_bridge_output_name(output));
+		goto out;
+	}
+	if (!wlr_output_commit_state(output, pending)) {
+		wm_log_c(WM_LOG_C_WARN, "output", "failed to apply %s request on %s",
+			what, wm_bridge_output_name(output));
+		if (!wm_bridge_output_configure_swapchain(state, NULL)) {
+			wm_log_c(WM_LOG_C_WARN, "output",
+				"failed to restore swapchain after %s request on %s",
+				what, wm_bridge_output_name(output));
+		}
+		goto out;
+	}
+	ok = true;
+out:
+	wlr_output_state_finish(pending);
+	return ok;
+}
+
+static bool wm_bridge_output_effective_valid(int32_t width, int32_t height,
+		enum wl_output_transform transform, float scale) {
+	if (width <= 0 || height <= 0) {
+		return false;
+	}
+	if (!isfinite(scale) || scale < WM_OUTPUT_SCALE_MIN ||
+			scale > WM_OUTPUT_SCALE_MAX) {
+		return false;
+	}
+	int64_t transformed_width = (transform & 1) != 0 ? height : width;
+	int64_t transformed_height = (transform & 1) != 0 ? width : height;
+	double effective_width = (double)transformed_width / (double)scale;
+	double effective_height = (double)transformed_height / (double)scale;
+	return effective_width >= 1.0 && effective_height >= 1.0 &&
+		effective_width <= (double)INT32_MAX &&
+		effective_height <= (double)INT32_MAX;
+}
+
+bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id,
+		float scale) {
+	if (bridge == NULL) {
+		return false;
+	}
+	if (!isfinite(scale) || scale < WM_OUTPUT_SCALE_MIN ||
+			scale > WM_OUTPUT_SCALE_MAX) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"invalid scale request %g (allowed %g..%g)",
+			scale, (double)WM_OUTPUT_SCALE_MIN,
+			(double)WM_OUTPUT_SCALE_MAX);
+		return false;
+	}
+	WmBridgeOutput *state = wm_bridge_output_lookup(bridge, id, "scale");
+	if (state == NULL) {
+		return false;
+	}
+	if (!wm_bridge_output_effective_valid(state->output->width,
+			state->output->height, state->output->transform, scale)) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"invalid scale request %g on %s: effective resolution out of range",
+			scale, wm_bridge_output_name(state->output));
+		return false;
+	}
+	struct wlr_output_state pending;
+	wlr_output_state_init(&pending);
+	wlr_output_state_set_scale(&pending, scale);
+	bool ok = wm_bridge_output_commit_request(state, &pending, "scale");
+	if (ok) {
+		wm_log_c(WM_LOG_C_DEBUG, "output", "set scale %g on %s", scale,
+			wm_bridge_output_name(state->output));
+	}
+	return ok;
+}
+
+bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id,
+		uint32_t transform) {
+	if (bridge == NULL) {
+		return false;
+	}
+	if (transform > (uint32_t)WL_OUTPUT_TRANSFORM_FLIPPED_270) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"invalid transform request %u", transform);
+		return false;
+	}
+	WmBridgeOutput *state = wm_bridge_output_lookup(bridge, id, "transform");
+	if (state == NULL) {
+		return false;
+	}
+	struct wlr_output_state pending;
+	wlr_output_state_init(&pending);
+	wlr_output_state_set_transform(&pending,
+		(enum wl_output_transform)transform);
+	bool ok = wm_bridge_output_commit_request(state, &pending, "transform");
+	if (ok) {
+		wm_log_c(WM_LOG_C_DEBUG, "output", "set transform %u on %s",
+			transform, wm_bridge_output_name(state->output));
+	}
+	return ok;
+}
+
+static struct wlr_output_mode *wm_bridge_output_find_mode(
+		struct wlr_output *output, int32_t width, int32_t height,
+		int32_t refresh) {
+	struct wlr_output_mode *match = NULL;
+	struct wlr_output_mode *mode;
+	wl_list_for_each(mode, &output->modes, link) {
+		if (mode->width != width || mode->height != height) {
+			continue;
+		}
+		if (refresh == 0) {
+			if (match == NULL || mode->preferred) {
+				match = mode;
+			}
+			if (mode->preferred) {
+				break;
+			}
+			continue;
+		}
+		if (mode->refresh == refresh) {
+			match = mode;
+			break;
+		}
+	}
+	return match;
+}
+
+bool wlr_bridge_output_set_mode(WlrBridge *bridge, WmOutputId id,
+		uint32_t width, uint32_t height, uint32_t refresh_mhz) {
+	if (bridge == NULL) {
+		return false;
+	}
+	if (width == 0u || height == 0u ||
+			width > WM_OUTPUT_MAX_MODE_DIMENSION ||
+			height > WM_OUTPUT_MAX_MODE_DIMENSION ||
+			refresh_mhz > (uint32_t)INT32_MAX) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"invalid mode request %ux%u@%u mHz",
+			width, height, refresh_mhz);
+		return false;
+	}
+	WmBridgeOutput *state = wm_bridge_output_lookup(bridge, id, "mode");
+	if (state == NULL) {
+		return false;
+	}
+	if (!wm_bridge_output_effective_valid((int32_t)width, (int32_t)height,
+			state->output->transform, state->output->scale)) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"invalid mode request %ux%u on %s: effective resolution out of range",
+			width, height, wm_bridge_output_name(state->output));
+		return false;
+	}
+	struct wlr_output_state pending;
+	wlr_output_state_init(&pending);
+	struct wlr_output_mode *mode = wm_bridge_output_find_mode(state->output,
+		(int32_t)width, (int32_t)height, (int32_t)refresh_mhz);
+	if (mode != NULL) {
+		wlr_output_state_set_mode(&pending, mode);
+	} else {
+		wlr_output_state_set_custom_mode(&pending, (int32_t)width,
+			(int32_t)height, (int32_t)refresh_mhz);
+	}
+	bool ok = wm_bridge_output_commit_request(state, &pending, "mode");
+	if (ok) {
+		wm_log_c(WM_LOG_C_DEBUG, "output",
+			"set mode %ux%u@%u mHz on %s", width, height, refresh_mhz,
+			wm_bridge_output_name(state->output));
+	}
+	return ok;
+}
+
 static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
 		WmOutputEvent *event) {
 	struct wlr_output *output = state->output;
@@ -270,9 +475,15 @@ static void wm_bridge_output_fill_event(const WmBridgeOutput *state,
 	}
 	event->width = output->width > 0 ? (uint32_t)output->width : 0u;
 	event->height = output->height > 0 ? (uint32_t)output->height : 0u;
-	event->scale = output->scale > 0.0f
-		? (int32_t)(output->scale + 0.5f)
-		: 1;
+	event->scale = 1;
+	if (isfinite(output->scale) && output->scale > 0.0f) {
+		double rounded = (double)output->scale + 0.5;
+		if (rounded >= (double)INT32_MAX) {
+			event->scale = INT32_MAX;
+		} else if (rounded >= 1.0) {
+			event->scale = (int32_t)rounded;
+		}
+	}
 	event->transform = (uint32_t)output->transform;
 }
 
@@ -301,7 +512,8 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_output_request_state) {
 		return;
 	}
 	uint32_t geometry_changed = event->state->committed &
-		(WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE);
+		(WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE |
+		 WLR_OUTPUT_STATE_TRANSFORM);
 	if (geometry_changed != 0 &&
 			!wm_bridge_output_configure_swapchain(state, event->state)) {
 		wm_log_c(WM_LOG_C_WARN, "output",

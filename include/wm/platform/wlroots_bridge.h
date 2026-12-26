@@ -61,6 +61,9 @@ void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void 
 bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
 bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *info);
+bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id, float scale);
+bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t transform);
+bool wlr_bridge_output_set_mode(WlrBridge *bridge, WmOutputId id, uint32_t width, uint32_t height, uint32_t refresh_mhz);
 int wlr_bridge_run(WlrBridge*);
 void wlr_bridge_terminate(WlrBridge*);
 void wlr_bridge_destroy(WlrBridge*);
