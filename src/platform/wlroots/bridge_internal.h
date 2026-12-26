@@ -8,6 +8,7 @@
 #include <wayland-server-core.h>
 
 struct wlr_backend;
+struct wlr_renderer;
 struct wlr_session;
 
 typedef struct WmIdTable {
@@ -24,6 +25,7 @@ struct WlrBridge {
 	struct wl_display *display;
 	struct wl_event_loop *event_loop;
 	struct wlr_backend *backend;
+	struct wlr_renderer *renderer;
 	struct wlr_session *session;
 	struct wl_listener new_output;
 	struct wl_listener new_input;
@@ -34,6 +36,9 @@ struct wl_display *wm_bridge_display(WlrBridge *bridge);
 
 bool wm_bridge_backend_init(WlrBridge *bridge);
 void wm_bridge_backend_finish(WlrBridge *bridge);
+
+bool wm_bridge_renderer_init(WlrBridge *bridge);
+void wm_bridge_renderer_finish(WlrBridge *bridge);
 
 void wm_id_table_init(WmIdTable *table);
 void wm_id_table_destroy(WmIdTable *table);
