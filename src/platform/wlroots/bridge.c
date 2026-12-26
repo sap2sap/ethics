@@ -211,6 +211,30 @@ bool wlr_bridge_start(WlrBridge *bridge) {
 	return true;
 }
 
+int wlr_bridge_run(WlrBridge *bridge) {
+	if (bridge == NULL || bridge->display == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"run requires bridge and display");
+		return -1;
+	}
+	if (!bridge->started) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"run requires a started bridge");
+		return -1;
+	}
+	wm_log_c(WM_LOG_C_DEBUG, "bridge", "entering event loop");
+	wl_display_run(bridge->display);
+	wm_log_c(WM_LOG_C_DEBUG, "bridge", "event loop exited");
+	return 0;
+}
+
+void wlr_bridge_terminate(WlrBridge *bridge) {
+	if (bridge == NULL || bridge->display == NULL) {
+		return;
+	}
+	wl_display_terminate(bridge->display);
+}
+
 void wlr_bridge_destroy(WlrBridge *bridge) {
 	if (bridge == NULL || bridge->destroying) {
 		return;

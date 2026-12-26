@@ -1,5 +1,6 @@
 #include "version.hpp"
 #include "wm/app/lifecycle.hpp"
+#include "wm/app/server.hpp"
 #include "wm/config/active.hpp"
 #include "wm/config/load.hpp"
 #include "wm/util/log.hpp"
@@ -124,7 +125,18 @@ int main(int argc, char** argv) {
           config_path.empty() ? "<default>" : config_path.c_str(),
           socket_name.empty() ? "<default>" : socket_name.c_str());
     wm::lifecycle_config_loaded(config_file.string(), loaded.errors);
+
+    wm::ServerOptions options;
+    options.config_path = config_path;
+    options.socket_name = socket_name;
+    if (!wm::server_start(options)) {
+        wm::lifecycle_fatal("failed to start server");
+        return 1;
+    }
     wm::lifecycle_renderer_ready("unknown", "unknown");
     wm::lifecycle_backend_ready();
-    return 0;
+
+    const int rc = wm::server_run();
+    wm::server_shutdown();
+    return rc;
 }

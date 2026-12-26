@@ -6,6 +6,7 @@
 #include "wm/util/os_release.hpp"
 
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -13,8 +14,10 @@
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <poll.h>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -234,9 +237,14 @@ struct ChildResult {
     pid_t pid = -1;
     int status = -1;
     std::string output;
+    bool ready = false;
+    bool socket_exists = false;
+    bool stop_sent = false;
 };
 
-ChildResult run_command(const std::vector<std::string>& args) {
+ChildResult run_command(const std::vector<std::string>& args,
+                        const std::filesystem::path& runtime_dir,
+                        const std::string& socket_name) {
     ChildResult result;
     int pipefd[2];
     if (::pipe(pipefd) != 0) {
@@ -256,10 +264,10 @@ ChildResult run_command(const std::vector<std::string>& args) {
             ::_exit(127);
         }
         ::close(pipefd[1]);
-        ::unsetenv("ETHICS_LOG");
         ::unsetenv("ETHICS_LOG_FILE");
+        ::setenv("ETHICS_LOG", "warn", 1);
         ::setenv("NO_COLOR", "1", 1);
-        const std::string runtime_dir = standard_runtime_dir();
+        ::setenv("WLR_BACKENDS", "headless", 1);
         ::setenv("XDG_RUNTIME_DIR", runtime_dir.c_str(), 1);
 
         std::vector<char*> argv;
@@ -273,12 +281,54 @@ ChildResult run_command(const std::vector<std::string>& args) {
     }
 
     ::close(pipefd[1]);
-    std::string output;
+    const std::string sentinel = "No fatal errors, here we go ;P\n";
     char buf[4096];
+    std::size_t search_from = 0;
+
+    while (!result.ready) {
+        struct pollfd pfd {};
+        pfd.fd = pipefd[0];
+        pfd.events = POLLIN;
+        const int polled = ::poll(&pfd, 1, 5000);
+        if (polled < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        if (polled == 0) {
+            break;
+        }
+        const ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
+        if (n > 0) {
+            result.output.append(buf, static_cast<std::size_t>(n));
+            if (result.output.find(sentinel, search_from) != std::string::npos) {
+                result.ready = true;
+            } else if (result.output.size() > sentinel.size()) {
+                search_from = result.output.size() - sentinel.size();
+            }
+            continue;
+        }
+        if (n == 0) {
+            break;
+        }
+        if (errno != EINTR) {
+            break;
+        }
+    }
+
+    if (result.ready) {
+        struct stat st {};
+        const std::filesystem::path socket_path = runtime_dir / socket_name;
+        result.socket_exists =
+            ::stat(socket_path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode);
+    }
+    result.stop_sent = ::kill(pid, SIGTERM) == 0;
+
     for (;;) {
         const ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
         if (n > 0) {
-            output.append(buf, static_cast<std::size_t>(n));
+            result.output.append(buf, static_cast<std::size_t>(n));
             continue;
         }
         if (n == 0) {
@@ -304,7 +354,6 @@ ChildResult run_command(const std::vector<std::string>& args) {
     }
     result.pid = pid;
     result.status = status;
-    result.output = std::move(output);
     return result;
 }
 
@@ -408,15 +457,28 @@ void test_cli_broken_config(const std::filesystem::path& dir) {
         "duration_ms = 6000\n";
     CHECK_MSG(write_text(config_path, text), "failed to write broken.toml");
 
-    const ChildResult result =
-        run_command({"./build/ethics", "--config", config_path.string()});
+    ::chmod(dir.c_str(), 0700);
+    const std::filesystem::path runtime_dir = dir / "runtime";
+    std::error_code ec;
+    std::filesystem::create_directory(runtime_dir, ec);
+    CHECK_MSG(std::filesystem::is_directory(runtime_dir),
+              "failed to create temp XDG_RUNTIME_DIR");
+    ::chmod(runtime_dir.c_str(), 0700);
+
+    const std::string socket_name =
+        "ethics-banner-test-" + std::to_string(static_cast<long long>(::getpid()));
+    const ChildResult result = run_command(
+        {"./build/ethics", "--config", config_path.string(), "--socket", socket_name},
+        runtime_dir, socket_name);
 
     CHECK(result.pid > 0);
-    CHECK_MSG(result.status != -1 && WIFEXITED(result.status), "ethics did not exit normally");
-    if (result.status != -1 && WIFEXITED(result.status)) {
-        CHECK_MSG(WEXITSTATUS(result.status) == 0,
-                  "expected exit status 0, got " + std::to_string(WEXITSTATUS(result.status)));
-    }
+    CHECK_MSG(result.ready, "CLI did not reach server-ready banner before timeout");
+    CHECK_MSG(result.socket_exists,
+              "server did not create wayland socket in XDG_RUNTIME_DIR");
+    CHECK_MSG(result.stop_sent, "server process was not alive at stop");
+    CHECK_MSG(result.status != -1 && WIFSIGNALED(result.status) &&
+                  WTERMSIG(result.status) == SIGTERM,
+              "expected server process to stop on SIGTERM");
 
     const std::string stripped = strip_ansi(result.output);
     const std::string warn_line =
@@ -432,6 +494,7 @@ void test_cli_broken_config(const std::filesystem::path& dir) {
     expected += "--\n!! WARN !!\n";
     expected += warn_line;
     expected += expected_info_block(static_cast<long>(result.pid));
+    expected += "xdg_runtime_dir looks non-standart, proceeding anyways..\n";
     expected += expected_tail_block("[warn][config] config rejected at lines: 2; 5; 8\n", false);
     CHECK_EQ("cli broken config output", stripped, expected);
 }
