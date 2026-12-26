@@ -1,4 +1,8 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "bridge_internal.h"
+
+#include <stdlib.h>
 
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
@@ -46,6 +50,7 @@ bool wm_bridge_backend_init(WlrBridge *bridge) {
 		return false;
 	}
 
+	setenv("WLR_HEADLESS_OUTPUTS", "0", 1);
 	struct wlr_session *session = NULL;
 	struct wlr_backend *backend =
 		wlr_backend_autocreate(bridge->event_loop, &session);
