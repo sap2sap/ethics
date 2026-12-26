@@ -2,6 +2,7 @@
 
 #include "bridge_internal.h"
 
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -163,6 +164,54 @@ bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name) {
 	return true;
 }
 
+static int wm_bridge_handle_signal(int signal_number, void *data) {
+	WlrBridge *bridge = data;
+	if (bridge == NULL || bridge->display == NULL) {
+		return 0;
+	}
+	wm_log_c(WM_LOG_C_DEBUG, "bridge", "received signal %d, terminating",
+		signal_number);
+	wl_display_terminate(bridge->display);
+	return 0;
+}
+
+static bool wm_bridge_signals_init(WlrBridge *bridge) {
+	if (bridge == NULL || bridge->event_loop == NULL) {
+		return false;
+	}
+	bridge->sigint_source = wl_event_loop_add_signal(bridge->event_loop,
+		SIGINT, wm_bridge_handle_signal, bridge);
+	if (bridge->sigint_source == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"failed to add SIGINT event source");
+		return false;
+	}
+	bridge->sigterm_source = wl_event_loop_add_signal(bridge->event_loop,
+		SIGTERM, wm_bridge_handle_signal, bridge);
+	if (bridge->sigterm_source == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "bridge",
+			"failed to add SIGTERM event source");
+		wl_event_source_remove(bridge->sigint_source);
+		bridge->sigint_source = NULL;
+		return false;
+	}
+	return true;
+}
+
+static void wm_bridge_signals_finish(WlrBridge *bridge) {
+	if (bridge == NULL) {
+		return;
+	}
+	if (bridge->sigint_source != NULL) {
+		wl_event_source_remove(bridge->sigint_source);
+		bridge->sigint_source = NULL;
+	}
+	if (bridge->sigterm_source != NULL) {
+		wl_event_source_remove(bridge->sigterm_source);
+		bridge->sigterm_source = NULL;
+	}
+}
+
 bool wlr_bridge_start(WlrBridge *bridge) {
 	if (bridge == NULL || bridge->display == NULL ||
 			bridge->backend == NULL) {
@@ -205,6 +254,10 @@ bool wlr_bridge_start(WlrBridge *bridge) {
 		return false;
 	}
 
+	if (!wm_bridge_signals_init(bridge)) {
+		return false;
+	}
+
 	bridge->started = true;
 	wm_log_c(WM_LOG_C_DEBUG, "bridge",
 		"started with wayland socket '%s'", socket_name);
@@ -240,6 +293,8 @@ void wlr_bridge_destroy(WlrBridge *bridge) {
 		return;
 	}
 	bridge->destroying = true;
+
+	wm_bridge_signals_finish(bridge);
 
 	WmPreDestroyFn pre_destroy_fn = bridge->pre_destroy_fn;
 	void *pre_destroy_userdata = bridge->pre_destroy_userdata;

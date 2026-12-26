@@ -476,9 +476,9 @@ void test_cli_broken_config(const std::filesystem::path& dir) {
     CHECK_MSG(result.socket_exists,
               "server did not create wayland socket in XDG_RUNTIME_DIR");
     CHECK_MSG(result.stop_sent, "server process was not alive at stop");
-    CHECK_MSG(result.status != -1 && WIFSIGNALED(result.status) &&
-                  WTERMSIG(result.status) == SIGTERM,
-              "expected server process to stop on SIGTERM");
+    CHECK_MSG(result.status != -1 && WIFEXITED(result.status) &&
+                  WEXITSTATUS(result.status) == 0,
+              "expected server process to exit cleanly with status 0 on SIGTERM");
 
     const std::string stripped = strip_ansi(result.output);
     const std::string warn_line =

@@ -65,6 +65,8 @@ struct WlrBridge {
 	struct wlr_data_device_manager *data_device_manager;
 	struct wl_listener new_output;
 	struct wl_listener new_input;
+	struct wl_event_source *sigint_source;
+	struct wl_event_source *sigterm_source;
 };
 
 struct wl_event_loop *wm_bridge_event_loop(WlrBridge *bridge);
