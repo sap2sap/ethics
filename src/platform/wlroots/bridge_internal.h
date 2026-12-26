@@ -56,6 +56,8 @@ struct wlr_xdg_toplevel_decoration_v1;
 struct wlr_viewporter;
 struct wlr_fractional_scale_manager_v1;
 struct wlr_single_pixel_buffer_manager_v1;
+struct wlr_layer_shell_v1;
+struct wlr_layer_surface_v1;
 struct wlr_cursor;
 struct wlr_xcursor_manager;
 struct wlr_cursor_shape_manager_v1;
@@ -123,6 +125,18 @@ typedef struct WmBridgePopup {
 	int32_t pending_box_height;
 } WmBridgePopup;
 
+typedef struct WmBridgeLayer {
+	struct wl_list link;
+	WlrBridge *bridge;
+	struct wlr_layer_surface_v1 *layer_surface;
+	struct wlr_surface *surface;
+	uint64_t surface_id;
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+} WmBridgeLayer;
+
 typedef struct WmBridgeOutput {
 	struct wl_list link;
 	WlrBridge *bridge;
@@ -189,6 +203,9 @@ struct WlrBridge {
 	struct wlr_viewporter *viewporter;
 	struct wlr_fractional_scale_manager_v1 *fractional_scale_manager;
 	struct wlr_single_pixel_buffer_manager_v1 *single_pixel_buffer_manager;
+	struct wlr_layer_shell_v1 *layer_shell;
+	struct wl_listener new_layer_surface;
+	struct wl_list layers;
 	struct wl_event_source *key_repeat_timer;
 	struct wlr_keyboard *key_repeat_keyboard;
 	uint32_t key_repeat_keycode;
@@ -234,6 +251,9 @@ struct wlr_xdg_toplevel *wm_bridge_toplevel_from_id(WlrBridge *bridge,
 	uint64_t toplevel_id);
 struct wlr_xdg_popup *wm_bridge_xdg_popup_from_id(WlrBridge *bridge,
 	uint64_t popup_id);
+
+bool wm_bridge_layer_shell_init(WlrBridge *bridge);
+void wm_bridge_layer_shell_finish(WlrBridge *bridge);
 
 bool wm_bridge_cursor_init(WlrBridge *bridge);
 void wm_bridge_cursor_finish(WlrBridge *bridge);

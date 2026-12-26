@@ -60,10 +60,13 @@ WLR_PREFIX := $(shell $(PKG_CONFIG) --variable=prefix wlroots-0.20)
 WLR_PROTOCOLS_DIR ?= $(or $(shell $(PKG_CONFIG) --variable=pkgdatadir wlr-protocols 2>/dev/null),$(WLR_PREFIX)/share/wlr-protocols)
 WLR_LAYER_SHELL_XML := $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
 WLR_LAYER_SHELL_SERVER_HEADER := $(BUILD_DIR)/generated/protocols/wlr-layer-shell-unstable-v1-server-protocol.h
+WLR_LAYER_SHELL_PROTOCOL_HEADER := $(BUILD_DIR)/generated/protocols/wlr-layer-shell-unstable-v1-protocol.h
+WLR_LAYER_SHELL_CLIENT_HEADER := $(BUILD_DIR)/generated/protocols/wlr-layer-shell-unstable-v1-client-protocol.h
 WLR_LAYER_SHELL_CODE := $(BUILD_DIR)/generated/protocols/wlr-layer-shell-unstable-v1-protocol.c
 PROTOCOL_TARGETS := $(XDG_SHELL_SERVER_HEADER) $(XDG_SHELL_CLIENT_HEADER) \
 	$(XDG_SHELL_CODE) $(XDG_DECORATION_CLIENT_HEADER) \
 	$(XDG_DECORATION_CODE) $(WLR_LAYER_SHELL_SERVER_HEADER) \
+	$(WLR_LAYER_SHELL_PROTOCOL_HEADER) $(WLR_LAYER_SHELL_CLIENT_HEADER) \
 	$(WLR_LAYER_SHELL_CODE)
 
 TOML_CPPFLAGS := -isystem third_party
@@ -80,7 +83,7 @@ LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/lsan.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp src/core/output.cpp
 INPUT_CPP_SOURCES ?=
 RENDER_BASE_CPP_SOURCES ?=
-WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/output.c src/platform/wlroots/renderer.c src/platform/wlroots/compositor.c src/platform/wlroots/surface.c src/platform/wlroots/xdg_shell.c src/platform/wlroots/cursor.c src/platform/wlroots/seat.c src/platform/wlroots/input.c
+WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/output.c src/platform/wlroots/renderer.c src/platform/wlroots/compositor.c src/platform/wlroots/surface.c src/platform/wlroots/xdg_shell.c src/platform/wlroots/layer_shell.c src/platform/wlroots/cursor.c src/platform/wlroots/seat.c src/platform/wlroots/input.c
 LAYOUT_BSP_CPP_SOURCES ?=
 LAYOUT_CANVAS_CPP_SOURCES ?=
 LAYOUT_MONOCLE_CPP_SOURCES ?=
@@ -149,6 +152,10 @@ TEST_SURFACE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(fil
 TEST_XDG_SHELL_SOURCE := tests/unit/test_xdg_shell.cpp
 TEST_XDG_SHELL_BIN := $(BUILD_DIR)/tests/test_xdg_shell
 TEST_XDG_SHELL_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_XDG_SHELL_SOURCE) $(XDG_SHELL_CODE) $(XDG_DECORATION_CODE)))
+TEST_LAYER_SHELL_SOURCE := tests/unit/test_layer_shell.cpp
+TEST_LAYER_SHELL_GLUE_SOURCE := tests/unit/layer_shell_client_glue.c
+TEST_LAYER_SHELL_BIN := $(BUILD_DIR)/tests/test_layer_shell
+TEST_LAYER_SHELL_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_LAYER_SHELL_SOURCE) $(TEST_LAYER_SHELL_GLUE_SOURCE) $(WLR_LAYER_SHELL_CODE) $(XDG_SHELL_CODE)))
 TEST_PROBE_SOURCE := tests/integration/probe_globals.c
 TEST_PROBE_BIN := $(BUILD_DIR)/tests/probe_globals
 TEST_PROBE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE_SOURCE)))
@@ -158,8 +165,8 @@ TEST_PROBE_OUTPUTS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE
 FAKE_HOST_SOURCE := tests/integration/fake_host_wayland.c
 FAKE_HOST_BIN := $(BUILD_DIR)/tests/fake_host_wayland
 FAKE_HOST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(FAKE_HOST_SOURCE) $(XDG_SHELL_CODE)))
-TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_XDG_SHELL_OBJECTS) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
-TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN) $(TEST_XDG_SHELL_BIN)
+TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_XDG_SHELL_OBJECTS) $(TEST_LAYER_SHELL_OBJECTS) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
+TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN) $(TEST_XDG_SHELL_BIN) $(TEST_LAYER_SHELL_BIN)
 TEST_DEPS = $(TEST_OBJECTS:.o=.d)
 TEST_STAGE5_SCRIPT := tests/integration/test_stage5.sh
 TEST_STAGE6_SCRIPT := tests/integration/test_stage6.sh
@@ -180,6 +187,12 @@ $(OBJ_DIR)/$(TEST_PROBE_OUTPUTS_SOURCE:.c=.c.o): $(XDG_OUTPUT_HEADER)
 $(OBJ_DIR)/$(TEST_SURFACE_SOURCE:.cpp=.cpp.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS)
 $(OBJ_DIR)/$(TEST_XDG_SHELL_SOURCE:.cpp=.cpp.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS) -I$(BUILD_DIR)/generated/protocols
 $(OBJ_DIR)/$(TEST_XDG_SHELL_SOURCE:.cpp=.cpp.o): $(XDG_SHELL_CLIENT_HEADER) $(XDG_DECORATION_CLIENT_HEADER)
+$(OBJ_DIR)/$(TEST_LAYER_SHELL_SOURCE:.cpp=.cpp.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS)
+$(OBJ_DIR)/$(TEST_LAYER_SHELL_GLUE_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS) -I$(BUILD_DIR)/generated/protocols
+$(OBJ_DIR)/$(TEST_LAYER_SHELL_GLUE_SOURCE:.c=.c.o): $(WLR_LAYER_SHELL_CLIENT_HEADER)
+$(OBJ_DIR)/src/platform/wlroots/layer_shell.c.o: CPPFLAGS += -I$(BUILD_DIR)/generated/protocols
+$(OBJ_DIR)/src/platform/wlroots/layer_shell.c.o: $(WLR_LAYER_SHELL_PROTOCOL_HEADER)
+$(OBJ_DIR)/$(WLR_LAYER_SHELL_CODE:.c=.c.o): CPPFLAGS += -I$(BUILD_DIR)/generated/protocols
 $(OBJ_DIR)/$(XDG_OUTPUT_CODE:.c=.c.o): CPPFLAGS += $(WAYLAND_CLIENT_CFLAGS) -I$(BUILD_DIR)/generated
 $(OBJ_DIR)/$(FAKE_HOST_SOURCE:.c=.c.o): CPPFLAGS += $(WAYLAND_SERVER_CFLAGS) -I$(BUILD_DIR)/generated/protocols
 $(OBJ_DIR)/$(FAKE_HOST_SOURCE:.c=.c.o): $(XDG_SHELL_SERVER_HEADER)
@@ -217,6 +230,14 @@ $(XDG_DECORATION_CODE): $(XDG_DECORATION_XML)
 $(WLR_LAYER_SHELL_SERVER_HEADER): $(WLR_LAYER_SHELL_XML)
 	$(Q)mkdir -p $(@D)
 	$(Q)$(WAYLAND_SCANNER) server-header $< $@
+
+$(WLR_LAYER_SHELL_PROTOCOL_HEADER): $(WLR_LAYER_SHELL_XML)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(WAYLAND_SCANNER) server-header $< $@
+
+$(WLR_LAYER_SHELL_CLIENT_HEADER): $(WLR_LAYER_SHELL_XML)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(WAYLAND_SCANNER) client-header $< $@
 
 $(WLR_LAYER_SHELL_CODE): $(WLR_LAYER_SHELL_XML)
 	$(Q)mkdir -p $(@D)
@@ -288,6 +309,12 @@ $(TEST_XDG_SHELL_BIN): $(TEST_XDG_SHELL_OBJECTS)
 	$(Q)$(CXX) $(LDFLAGS) $(TEST_XDG_SHELL_OBJECTS) -o $@ $(LDLIBS) $(WAYLAND_CLIENT_LIBS)
 endif
 
+ifneq ($(wildcard $(TEST_LAYER_SHELL_SOURCE)),)
+$(TEST_LAYER_SHELL_BIN): $(TEST_LAYER_SHELL_OBJECTS)
+	$(Q)mkdir -p $(@D)
+	$(Q)$(CXX) $(LDFLAGS) $(TEST_LAYER_SHELL_OBJECTS) -o $@ $(LDLIBS) $(WAYLAND_CLIENT_LIBS)
+endif
+
 ifneq ($(wildcard $(TEST_PROBE_SOURCE)),)
 $(TEST_PROBE_BIN): $(TEST_PROBE_OBJECTS)
 	$(Q)mkdir -p $(@D)
@@ -315,6 +342,7 @@ test: all $(TEST_BINS) $(TEST_PROBE_OUTPUTS_BIN) $(FAKE_HOST_TARGET)
 	$(Q)./$(TEST_OUTPUT_BIN)
 	$(Q)./$(TEST_SURFACE_BIN)
 	$(Q)./$(TEST_XDG_SHELL_BIN)
+	$(Q)./$(TEST_LAYER_SHELL_BIN)
 	$(Q)sh $(TEST_STAGE5_SCRIPT)
 	$(Q)sh $(TEST_STAGE6_SCRIPT)
 
