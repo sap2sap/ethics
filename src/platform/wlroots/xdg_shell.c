@@ -25,9 +25,60 @@ static void wm_bridge_toplevel_free(WmBridgeToplevel *entry) {
 	if (entry->destroy.link.next != NULL) {
 		WM_LISTENER_DETACH(&entry->destroy);
 	}
+	if (entry->request_move.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->request_move);
+	}
+	if (entry->request_resize.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->request_resize);
+	}
+	if (entry->request_maximize.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->request_maximize);
+	}
+	if (entry->request_fullscreen.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->request_fullscreen);
+	}
+	if (entry->request_minimize.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->request_minimize);
+	}
+	if (entry->set_title.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->set_title);
+	}
+	if (entry->set_app_id.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->set_app_id);
+	}
 	wl_list_remove(&entry->link);
 	wl_list_init(&entry->link);
 	free(entry);
+}
+
+static void wm_bridge_copy_text(char *dest, size_t capacity,
+		const char *source) {
+	if (capacity == 0) {
+		return;
+	}
+	size_t index = 0;
+	if (source != NULL) {
+		while (index + 1 < capacity && source[index] != '\0') {
+			dest[index] = source[index];
+			index++;
+		}
+	}
+	dest[index] = '\0';
+}
+
+static void wm_bridge_toplevel_schedule_configure(WmBridgeToplevel *entry) {
+	if (entry->toplevel == NULL || entry->toplevel->base == NULL) {
+		return;
+	}
+	wlr_xdg_surface_schedule_configure(entry->toplevel->base);
+}
+
+static void wm_bridge_toplevel_emit_state_event(WmBridgeToplevel *entry,
+		WmEventType type) {
+	WmToplevelStateEvent event = {0};
+	event.toplevel_id = entry->surface_id;
+	WM_BRIDGE_EMIT_POD(entry->bridge, type, entry->surface_id, event);
+	wm_bridge_toplevel_schedule_configure(entry);
 }
 
 static void wm_bridge_toplevel_emit_surface_event(WmBridgeToplevel *entry,
@@ -81,6 +132,99 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_destroy) {
 	wm_bridge_toplevel_free(entry);
 }
 
+WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_request_move) {
+	WmBridgeToplevel *entry = (WmBridgeToplevel *)((char *)listener -
+		offsetof(WmBridgeToplevel, request_move));
+	if (entry == NULL || entry->bridge == NULL) {
+		return;
+	}
+	const struct wlr_xdg_toplevel_move_event *move = data;
+	WmToplevelMoveEvent event = {0};
+	event.toplevel_id = entry->surface_id;
+	event.serial = move != NULL ? move->serial : 0;
+	WM_BRIDGE_EMIT_POD(entry->bridge, WM_EVENT_TOPLEVEL_MOVE,
+		entry->surface_id, event);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_request_resize) {
+	WmBridgeToplevel *entry = (WmBridgeToplevel *)((char *)listener -
+		offsetof(WmBridgeToplevel, request_resize));
+	if (entry == NULL || entry->bridge == NULL) {
+		return;
+	}
+	const struct wlr_xdg_toplevel_resize_event *resize = data;
+	WmToplevelResizeEvent event = {0};
+	event.toplevel_id = entry->surface_id;
+	event.serial = resize != NULL ? resize->serial : 0;
+	event.edges = resize != NULL ? resize->edges : 0;
+	WM_BRIDGE_EMIT_POD(entry->bridge, WM_EVENT_TOPLEVEL_RESIZE,
+		entry->surface_id, event);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_request_maximize) {
+	(void)data;
+	WmBridgeToplevel *entry = (WmBridgeToplevel *)((char *)listener -
+		offsetof(WmBridgeToplevel, request_maximize));
+	if (entry == NULL || entry->bridge == NULL) {
+		return;
+	}
+	wm_bridge_toplevel_emit_state_event(entry, WM_EVENT_TOPLEVEL_MAXIMIZE);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_request_fullscreen) {
+	(void)data;
+	WmBridgeToplevel *entry = (WmBridgeToplevel *)((char *)listener -
+		offsetof(WmBridgeToplevel, request_fullscreen));
+	if (entry == NULL || entry->bridge == NULL) {
+		return;
+	}
+	wm_bridge_toplevel_emit_state_event(entry, WM_EVENT_TOPLEVEL_FULLSCREEN);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_request_minimize) {
+	(void)data;
+	WmBridgeToplevel *entry = (WmBridgeToplevel *)((char *)listener -
+		offsetof(WmBridgeToplevel, request_minimize));
+	if (entry == NULL || entry->bridge == NULL) {
+		return;
+	}
+	wm_bridge_toplevel_emit_state_event(entry, WM_EVENT_TOPLEVEL_MINIMIZE);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_set_title) {
+	(void)data;
+	WmBridgeToplevel *entry = (WmBridgeToplevel *)((char *)listener -
+		offsetof(WmBridgeToplevel, set_title));
+	if (entry == NULL || entry->bridge == NULL) {
+		return;
+	}
+	WmToplevelTitleEvent event = {0};
+	event.toplevel_id = entry->surface_id;
+	if (entry->toplevel != NULL) {
+		wm_bridge_copy_text(event.title, sizeof(event.title),
+			entry->toplevel->title);
+	}
+	WM_BRIDGE_EMIT_POD(entry->bridge, WM_EVENT_TOPLEVEL_SET_TITLE,
+		entry->surface_id, event);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_toplevel_set_app_id) {
+	(void)data;
+	WmBridgeToplevel *entry = (WmBridgeToplevel *)((char *)listener -
+		offsetof(WmBridgeToplevel, set_app_id));
+	if (entry == NULL || entry->bridge == NULL) {
+		return;
+	}
+	WmToplevelAppIdEvent event = {0};
+	event.toplevel_id = entry->surface_id;
+	if (entry->toplevel != NULL) {
+		wm_bridge_copy_text(event.app_id, sizeof(event.app_id),
+			entry->toplevel->app_id);
+	}
+	WM_BRIDGE_EMIT_POD(entry->bridge, WM_EVENT_TOPLEVEL_SET_APP_ID,
+		entry->surface_id, event);
+}
+
 WM_LISTENER_CALLBACK(wm_bridge_handle_new_toplevel) {
 	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_toplevel);
 	struct wlr_xdg_toplevel *toplevel = data;
@@ -114,6 +258,24 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_toplevel) {
 		wm_bridge_handle_toplevel_commit);
 	WM_LISTENER_ATTACH(&entry->destroy, &toplevel->events.destroy,
 		wm_bridge_handle_toplevel_destroy);
+	WM_LISTENER_ATTACH(&entry->request_move, &toplevel->events.request_move,
+		wm_bridge_handle_toplevel_request_move);
+	WM_LISTENER_ATTACH(&entry->request_resize,
+		&toplevel->events.request_resize,
+		wm_bridge_handle_toplevel_request_resize);
+	WM_LISTENER_ATTACH(&entry->request_maximize,
+		&toplevel->events.request_maximize,
+		wm_bridge_handle_toplevel_request_maximize);
+	WM_LISTENER_ATTACH(&entry->request_fullscreen,
+		&toplevel->events.request_fullscreen,
+		wm_bridge_handle_toplevel_request_fullscreen);
+	WM_LISTENER_ATTACH(&entry->request_minimize,
+		&toplevel->events.request_minimize,
+		wm_bridge_handle_toplevel_request_minimize);
+	WM_LISTENER_ATTACH(&entry->set_title, &toplevel->events.set_title,
+		wm_bridge_handle_toplevel_set_title);
+	WM_LISTENER_ATTACH(&entry->set_app_id, &toplevel->events.set_app_id,
+		wm_bridge_handle_toplevel_set_app_id);
 }
 
 bool wm_bridge_xdg_shell_init(WlrBridge *bridge) {

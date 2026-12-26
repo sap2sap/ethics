@@ -171,6 +171,91 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
               event->time_msec, event->axis, event->value, event->x, event->y);
         break;
     }
+    case WM_EVENT_TOPLEVEL_MOVE: {
+        const auto* event = static_cast<const WmToplevelMoveEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "toplevel_move id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "toplevel_move id=%llu toplevel=%llu serial=%u",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->toplevel_id), event->serial);
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_RESIZE: {
+        const auto* event = static_cast<const WmToplevelResizeEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "toplevel_resize id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "toplevel_resize id=%llu toplevel=%llu serial=%u edges=%u",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->toplevel_id), event->serial,
+              event->edges);
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_MAXIMIZE: {
+        const auto* event = static_cast<const WmToplevelStateEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "toplevel_maximize id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "toplevel_maximize id=%llu toplevel=%llu",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->toplevel_id));
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_FULLSCREEN: {
+        const auto* event = static_cast<const WmToplevelStateEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "toplevel_fullscreen id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "toplevel_fullscreen id=%llu toplevel=%llu",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->toplevel_id));
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_MINIMIZE: {
+        const auto* event = static_cast<const WmToplevelStateEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "toplevel_minimize id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "toplevel_minimize id=%llu toplevel=%llu",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->toplevel_id));
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_SET_TITLE: {
+        const auto* event = static_cast<const WmToplevelTitleEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "toplevel_set_title id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "toplevel_set_title id=%llu toplevel=%llu title=%s",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->toplevel_id), event->title);
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_SET_APP_ID: {
+        const auto* event = static_cast<const WmToplevelAppIdEvent*>(payload);
+        if (event == nullptr) {
+            LOG_D("event", "toplevel_set_app_id id=%llu payload=null",
+                  static_cast<unsigned long long>(id));
+            break;
+        }
+        LOG_D("event", "toplevel_set_app_id id=%llu toplevel=%llu app_id=%s",
+              static_cast<unsigned long long>(id),
+              static_cast<unsigned long long>(event->toplevel_id), event->app_id);
+        break;
+    }
     default:
         LOG_D("event", "unknown type=%u id=%llu", type,
               static_cast<unsigned long long>(id));

@@ -27,7 +27,7 @@
 		(listener_ptr)->notify = NULL; \
 	} while (0)
 
-#define WM_BRIDGE_POD_MAX_SIZE 256u
+#define WM_BRIDGE_POD_MAX_SIZE 512u
 #define WM_BRIDGE_SOCKET_NAME_MAX 128u
 
 struct wlr_backend;
@@ -92,6 +92,13 @@ typedef struct WmBridgeToplevel {
 	struct wl_listener unmap;
 	struct wl_listener commit;
 	struct wl_listener destroy;
+	struct wl_listener request_move;
+	struct wl_listener request_resize;
+	struct wl_listener request_maximize;
+	struct wl_listener request_fullscreen;
+	struct wl_listener request_minimize;
+	struct wl_listener set_title;
+	struct wl_listener set_app_id;
 } WmBridgeToplevel;
 
 typedef struct WmBridgeOutput {

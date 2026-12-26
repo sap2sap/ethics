@@ -32,7 +32,14 @@ typedef enum {
     WM_EVENT_KEY_MODIFIERS,
     WM_EVENT_POINTER_MOTION,
     WM_EVENT_POINTER_BUTTON,
-    WM_EVENT_POINTER_AXIS
+    WM_EVENT_POINTER_AXIS,
+    WM_EVENT_TOPLEVEL_MOVE,
+    WM_EVENT_TOPLEVEL_RESIZE,
+    WM_EVENT_TOPLEVEL_MAXIMIZE,
+    WM_EVENT_TOPLEVEL_FULLSCREEN,
+    WM_EVENT_TOPLEVEL_MINIMIZE,
+    WM_EVENT_TOPLEVEL_SET_TITLE,
+    WM_EVENT_TOPLEVEL_SET_APP_ID
 } WmEventType;
 typedef struct {
     WmOutputId id;
@@ -61,6 +68,11 @@ typedef struct { uint32_t time_msec; uint32_t modifiers; } WmModifiersEvent;
 typedef struct { uint32_t time_msec; double x, y; double dx, dy; } WmPointerMotionEvent;
 typedef struct { uint32_t time_msec; uint32_t button; bool pressed; double x, y; } WmPointerButtonEvent;
 typedef struct { uint32_t time_msec; uint32_t axis; double value; double x, y; } WmPointerAxisEvent;
+typedef struct { uint64_t toplevel_id; uint32_t serial; } WmToplevelMoveEvent;
+typedef struct { uint64_t toplevel_id; uint32_t serial; uint32_t edges; } WmToplevelResizeEvent;
+typedef struct { uint64_t toplevel_id; } WmToplevelStateEvent;
+typedef struct { uint64_t toplevel_id; char title[256]; } WmToplevelTitleEvent;
+typedef struct { uint64_t toplevel_id; char app_id[128]; } WmToplevelAppIdEvent;
 WlrBridge *wlr_bridge_create(WmEventFn, void*);
 bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name);
 void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void *userdata);

@@ -88,6 +88,18 @@ struct SurfaceEvent {
     WmSurfaceEvent payload{};
 };
 
+struct RequestEvent {
+    uint32_t type = 0;
+    uint64_t id = 0;
+    bool has_payload = false;
+    uint64_t toplevel_id = 0;
+    uint32_t serial = 0;
+    uint32_t edges = 0;
+    bool string_terminated = false;
+    std::string title;
+    std::string app_id;
+};
+
 struct MapProbe {
     uint64_t id = 0;
     bool ok = false;
@@ -100,6 +112,7 @@ struct Harness {
     std::condition_variable cv;
     WlrBridge* bridge = nullptr;
     std::vector<SurfaceEvent> events;
+    std::vector<RequestEvent> requests;
     std::vector<MapProbe> map_probes;
 };
 
@@ -108,6 +121,67 @@ bool is_surface_event(uint32_t type) {
            type == static_cast<uint32_t>(WM_EVENT_SURFACE_DESTROY) ||
            type == static_cast<uint32_t>(WM_EVENT_SURFACE_MAP) ||
            type == static_cast<uint32_t>(WM_EVENT_SURFACE_UNMAP);
+}
+
+bool is_toplevel_request_event(uint32_t type) {
+    return type == static_cast<uint32_t>(WM_EVENT_TOPLEVEL_MOVE) ||
+           type == static_cast<uint32_t>(WM_EVENT_TOPLEVEL_RESIZE) ||
+           type == static_cast<uint32_t>(WM_EVENT_TOPLEVEL_MAXIMIZE) ||
+           type == static_cast<uint32_t>(WM_EVENT_TOPLEVEL_FULLSCREEN) ||
+           type == static_cast<uint32_t>(WM_EVENT_TOPLEVEL_MINIMIZE) ||
+           type == static_cast<uint32_t>(WM_EVENT_TOPLEVEL_SET_TITLE) ||
+           type == static_cast<uint32_t>(WM_EVENT_TOPLEVEL_SET_APP_ID);
+}
+
+RequestEvent capture_request_event(uint32_t type, uint64_t id, const void* payload) {
+    RequestEvent ev{};
+    ev.type = type;
+    ev.id = id;
+    ev.has_payload = payload != nullptr;
+    if (payload == nullptr) {
+        return ev;
+    }
+    switch (static_cast<WmEventType>(type)) {
+    case WM_EVENT_TOPLEVEL_MOVE: {
+        const auto* move = static_cast<const WmToplevelMoveEvent*>(payload);
+        ev.toplevel_id = move->toplevel_id;
+        ev.serial = move->serial;
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_RESIZE: {
+        const auto* resize = static_cast<const WmToplevelResizeEvent*>(payload);
+        ev.toplevel_id = resize->toplevel_id;
+        ev.serial = resize->serial;
+        ev.edges = resize->edges;
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_MAXIMIZE:
+    case WM_EVENT_TOPLEVEL_FULLSCREEN:
+    case WM_EVENT_TOPLEVEL_MINIMIZE: {
+        const auto* state = static_cast<const WmToplevelStateEvent*>(payload);
+        ev.toplevel_id = state->toplevel_id;
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_SET_TITLE: {
+        const auto* title = static_cast<const WmToplevelTitleEvent*>(payload);
+        ev.toplevel_id = title->toplevel_id;
+        const size_t len = strnlen(title->title, sizeof(title->title));
+        ev.string_terminated = len < sizeof(title->title);
+        ev.title.assign(title->title, len);
+        break;
+    }
+    case WM_EVENT_TOPLEVEL_SET_APP_ID: {
+        const auto* app_id = static_cast<const WmToplevelAppIdEvent*>(payload);
+        ev.toplevel_id = app_id->toplevel_id;
+        const size_t len = strnlen(app_id->app_id, sizeof(app_id->app_id));
+        ev.string_terminated = len < sizeof(app_id->app_id);
+        ev.app_id.assign(app_id->app_id, len);
+        break;
+    }
+    default:
+        break;
+    }
+    return ev;
 }
 
 void bridge_event_cb(void* userdata, uint32_t type, uint64_t id, const void* payload) {
@@ -125,6 +199,9 @@ void bridge_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
             ev.payload = *static_cast<const WmSurfaceEvent*>(payload);
         }
         h->events.push_back(ev);
+    }
+    if (is_toplevel_request_event(type)) {
+        h->requests.push_back(capture_request_event(type, id, payload));
     }
     if (type == static_cast<uint32_t>(WM_EVENT_SURFACE_MAP) && h->bridge != nullptr) {
         MapProbe probe{};
@@ -195,6 +272,55 @@ std::optional<MapProbe> find_map_probe(Harness& h, uint64_t id) {
         }
     }
     return std::nullopt;
+}
+
+size_t request_count(Harness& h) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    return h.requests.size();
+}
+
+std::optional<RequestEvent> wait_request_event(Harness& h, size_t from, WmEventType type,
+                                               const char* what) {
+    std::optional<RequestEvent> found;
+    const bool ok = wait_until(
+        h,
+        [&]() {
+            for (size_t i = from; i < h.requests.size(); ++i) {
+                if (h.requests[i].type == static_cast<uint32_t>(type)) {
+                    found = h.requests[i];
+                    return true;
+                }
+            }
+            return false;
+        },
+        what);
+    if (!ok) {
+        return std::nullopt;
+    }
+    return found;
+}
+
+std::vector<RequestEvent> collect_request_events(Harness& h, size_t from, WmEventType type) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    std::vector<RequestEvent> out;
+    for (size_t i = from; i < h.requests.size(); ++i) {
+        if (h.requests[i].type == static_cast<uint32_t>(type)) {
+            out.push_back(h.requests[i]);
+        }
+    }
+    return out;
+}
+
+size_t count_request_events(Harness& h, size_t from, WmEventType type, uint64_t toplevel_id) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    size_t count = 0;
+    for (size_t i = from; i < h.requests.size(); ++i) {
+        if (h.requests[i].type == static_cast<uint32_t>(type) &&
+            h.requests[i].toplevel_id == toplevel_id) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 void surface_handle_enter(void*, wl_surface*, wl_output*) {}
@@ -285,16 +411,31 @@ const xdg_wm_base_listener& wm_base_listener_instance() {
     return listener;
 }
 
+void seat_handle_capabilities(void*, wl_seat*, uint32_t) {}
+void seat_handle_name(void*, wl_seat*, const char*) {}
+
+const wl_seat_listener& seat_listener() {
+    static const wl_seat_listener listener = {
+        seat_handle_capabilities,
+        seat_handle_name,
+    };
+    return listener;
+}
+
 struct Client {
     wl_display* display = nullptr;
     wl_registry* registry = nullptr;
     wl_compositor* compositor = nullptr;
     wl_shm* shm = nullptr;
+    wl_seat* seat = nullptr;
     xdg_wm_base* wm_base = nullptr;
 
     ~Client() {
         if (wm_base != nullptr) {
             xdg_wm_base_destroy(wm_base);
+        }
+        if (seat != nullptr) {
+            wl_seat_destroy(seat);
         }
         if (shm != nullptr) {
             wl_shm_destroy(shm);
@@ -325,6 +466,13 @@ void registry_handle_global(void* data, wl_registry* registry, uint32_t name,
     } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
         client->shm = static_cast<wl_shm*>(
             wl_registry_bind(registry, name, &wl_shm_interface, 1));
+    } else if (std::strcmp(interface, wl_seat_interface.name) == 0) {
+        const uint32_t bind_version = version < 4u ? version : 4u;
+        client->seat = static_cast<wl_seat*>(
+            wl_registry_bind(registry, name, &wl_seat_interface, bind_version));
+        if (client->seat != nullptr) {
+            wl_seat_add_listener(client->seat, &seat_listener(), nullptr);
+        }
     } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
         const uint32_t bind_version = version < 6u ? version : 6u;
         client->wm_base = static_cast<xdg_wm_base*>(
@@ -774,10 +922,294 @@ void test_xdg_shell_toplevel_lifecycle() {
                   std::to_string(runner.rc));
 }
 
+void test_xdg_shell_toplevel_requests() {
+    TempDir temp("requests");
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    EnvGuard wayland_socket("WAYLAND_SOCKET");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+    ::setenv("ETHICS_HEADLESS_OUTPUTS", "1", 1);
+    ::setenv("ETHICS_HEADLESS_SIZE", "640x480", 1);
+    ::unsetenv("WAYLAND_DISPLAY");
+    ::unsetenv("WAYLAND_SOCKET");
+
+    const std::string socket_name =
+        "ethics-xdg-req-test-" + std::to_string(static_cast<long long>(::getpid()));
+
+    Harness harness;
+    BridgeRunner runner;
+    CHECK_MSG(runner.start(harness, socket_name),
+              "failed to start headless bridge for toplevel request test");
+    if (runner.bridge == nullptr) {
+        return;
+    }
+
+    {
+        Client client;
+        client.display = wl_display_connect(socket_name.c_str());
+        CHECK_MSG(client.display != nullptr, "request test wl_display_connect failed");
+        if (client.display == nullptr) {
+            return;
+        }
+        client.registry = wl_display_get_registry(client.display);
+        CHECK_MSG(client.registry != nullptr, "request test wl_display_get_registry failed");
+        if (client.registry != nullptr) {
+            wl_registry_add_listener(client.registry, &registry_listener(), &client);
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "request test initial roundtrip failed");
+        CHECK_MSG(client.compositor != nullptr, "wl_compositor global missing");
+        CHECK_MSG(client.shm != nullptr, "wl_shm global missing");
+        CHECK_MSG(client.seat != nullptr, "wl_seat global missing");
+        CHECK_MSG(client.wm_base != nullptr, "xdg_wm_base global missing");
+        if (client.compositor == nullptr || client.shm == nullptr ||
+            client.seat == nullptr || client.wm_base == nullptr) {
+            return;
+        }
+        xdg_wm_base_add_listener(client.wm_base, &wm_base_listener_instance(), &client);
+
+        const int32_t width = 64;
+        const int32_t height = 48;
+        ShmBuffer shm;
+        CHECK_MSG(create_shm_buffer(temp, client.shm, width, height, &shm),
+                  "failed to create shm buffer for request test");
+        if (shm.buffer == nullptr) {
+            return;
+        }
+
+        ToplevelState toplevel;
+        toplevel.surface = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(toplevel.surface != nullptr, "failed to create request test surface");
+        if (toplevel.surface == nullptr) {
+            return;
+        }
+        wl_surface_add_listener(toplevel.surface, &surface_listener(), nullptr);
+        toplevel.xdg_surface = xdg_wm_base_get_xdg_surface(client.wm_base, toplevel.surface);
+        CHECK_MSG(toplevel.xdg_surface != nullptr, "failed to create request test xdg_surface");
+        if (toplevel.xdg_surface == nullptr) {
+            return;
+        }
+        xdg_surface_add_listener(toplevel.xdg_surface, &xdg_surface_listener_instance(),
+                                 &toplevel);
+        toplevel.xdg_toplevel = xdg_surface_get_toplevel(toplevel.xdg_surface);
+        CHECK_MSG(toplevel.xdg_toplevel != nullptr, "failed to create request test toplevel");
+        if (toplevel.xdg_toplevel == nullptr) {
+            return;
+        }
+        xdg_toplevel_add_listener(toplevel.xdg_toplevel, &xdg_toplevel_listener_instance(),
+                                  &toplevel);
+
+        wl_surface_commit(toplevel.surface);
+        const bool initial_configured = client_wait(
+            client.display,
+            [&]() {
+                return toplevel.configure_count > 0 &&
+                       toplevel.surface_configure_count > 0;
+            },
+            "initial configure for request test toplevel");
+        CHECK_MSG(initial_configured, "timeout waiting for initial request test configure");
+        if (!initial_configured) {
+            return;
+        }
+        CHECK_MSG(toplevel.configure_serial != 0, "initial configure serial must be nonzero");
+        xdg_surface_ack_configure(toplevel.xdg_surface, toplevel.configure_serial);
+
+        size_t mark = event_count(harness);
+        wl_surface_attach(toplevel.surface, shm.buffer, 0, 0);
+        wl_surface_damage(toplevel.surface, 0, 0, width, height);
+        wl_surface_commit(toplevel.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after request test map commit failed");
+        auto map_ev = wait_new_event(harness, mark, WM_EVENT_SURFACE_MAP, {},
+                                     "request test surface map event");
+        if (!map_ev.has_value()) {
+            return;
+        }
+        const uint64_t toplevel_id = map_ev->id;
+        CHECK_MSG(toplevel_id != 0, "request test toplevel id must be nonzero");
+
+        mark = request_count(harness);
+        xdg_toplevel_set_title(toplevel.xdg_toplevel, "Ethics Test Window");
+        CHECK_MSG(wl_display_flush(client.display) >= 0, "flush after set_title failed");
+        auto title_ev = wait_request_event(harness, mark, WM_EVENT_TOPLEVEL_SET_TITLE,
+                                           "toplevel set_title event");
+        if (title_ev.has_value()) {
+            CHECK_MSG(title_ev->has_payload, "set_title event missing payload");
+            CHECK_MSG(title_ev->id == toplevel_id,
+                      "set_title callback id mismatch");
+            CHECK_MSG(title_ev->toplevel_id == toplevel_id,
+                      "set_title payload toplevel_id mismatch");
+            CHECK_MSG(title_ev->string_terminated,
+                      "set_title payload title must be NUL-terminated");
+            CHECK_MSG(title_ev->title == "Ethics Test Window",
+                      "set_title payload mismatch: '" + title_ev->title + "'");
+        }
+        CHECK_MSG(count_request_events(harness, mark, WM_EVENT_TOPLEVEL_SET_TITLE,
+                                       toplevel_id) == 1,
+                  "set_title must emit exactly one toplevel_set_title event");
+
+        mark = request_count(harness);
+        xdg_toplevel_set_app_id(toplevel.xdg_toplevel, "ethics.test");
+        CHECK_MSG(wl_display_flush(client.display) >= 0, "flush after set_app_id failed");
+        auto app_id_ev = wait_request_event(harness, mark, WM_EVENT_TOPLEVEL_SET_APP_ID,
+                                            "toplevel set_app_id event");
+        if (app_id_ev.has_value()) {
+            CHECK_MSG(app_id_ev->has_payload, "set_app_id event missing payload");
+            CHECK_MSG(app_id_ev->id == toplevel_id,
+                      "set_app_id callback id mismatch");
+            CHECK_MSG(app_id_ev->toplevel_id == toplevel_id,
+                      "set_app_id payload toplevel_id mismatch");
+            CHECK_MSG(app_id_ev->string_terminated,
+                      "set_app_id payload app_id must be NUL-terminated");
+            CHECK_MSG(app_id_ev->app_id == "ethics.test",
+                      "set_app_id payload mismatch: '" + app_id_ev->app_id + "'");
+        }
+        CHECK_MSG(count_request_events(harness, mark, WM_EVENT_TOPLEVEL_SET_APP_ID,
+                                       toplevel_id) == 1,
+                  "set_app_id must emit exactly one toplevel_set_app_id event");
+
+        const uint32_t move_serial = 0x13572468u;
+        mark = request_count(harness);
+        xdg_toplevel_move(toplevel.xdg_toplevel, client.seat, move_serial);
+        CHECK_MSG(wl_display_flush(client.display) >= 0, "flush after move failed");
+        auto move_ev = wait_request_event(harness, mark, WM_EVENT_TOPLEVEL_MOVE,
+                                          "toplevel move event");
+        if (move_ev.has_value()) {
+            CHECK_MSG(move_ev->has_payload, "move event missing payload");
+            CHECK_MSG(move_ev->id == toplevel_id, "move callback id mismatch");
+            CHECK_MSG(move_ev->toplevel_id == toplevel_id, "move payload toplevel_id mismatch");
+            CHECK_MSG(move_ev->serial == move_serial, "move payload serial mismatch");
+        }
+        CHECK_MSG(count_request_events(harness, mark, WM_EVENT_TOPLEVEL_MOVE, toplevel_id) == 1,
+                  "move must emit exactly one toplevel_move event");
+
+        const uint32_t resize_serial = 0x24681357u;
+        const uint32_t resize_edges = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT;
+        mark = request_count(harness);
+        xdg_toplevel_resize(toplevel.xdg_toplevel, client.seat, resize_serial, resize_edges);
+        CHECK_MSG(wl_display_flush(client.display) >= 0, "flush after resize failed");
+        auto resize_ev = wait_request_event(harness, mark, WM_EVENT_TOPLEVEL_RESIZE,
+                                            "toplevel resize event");
+        if (resize_ev.has_value()) {
+            CHECK_MSG(resize_ev->has_payload, "resize event missing payload");
+            CHECK_MSG(resize_ev->id == toplevel_id, "resize callback id mismatch");
+            CHECK_MSG(resize_ev->toplevel_id == toplevel_id,
+                      "resize payload toplevel_id mismatch");
+            CHECK_MSG(resize_ev->serial == resize_serial, "resize payload serial mismatch");
+            CHECK_MSG(resize_ev->edges == resize_edges, "resize payload edges mismatch");
+        }
+        CHECK_MSG(count_request_events(harness, mark, WM_EVENT_TOPLEVEL_RESIZE,
+                                       toplevel_id) == 1,
+                  "resize must emit exactly one toplevel_resize event");
+
+        auto send_state_request = [&](auto&& issue, WmEventType ev_type, const char* what) {
+            const int prev_configure_count = toplevel.configure_count;
+            const int prev_surface_configure_count = toplevel.surface_configure_count;
+            mark = request_count(harness);
+            issue();
+            CHECK_MSG(wl_display_flush(client.display) >= 0,
+                      std::string("flush failed for ") + what);
+            auto state_ev = wait_request_event(harness, mark, ev_type, what);
+            if (state_ev.has_value()) {
+                CHECK_MSG(state_ev->has_payload, std::string(what) + " missing payload");
+                CHECK_MSG(state_ev->id == toplevel_id,
+                          std::string(what) + " callback id mismatch");
+                CHECK_MSG(state_ev->toplevel_id == toplevel_id,
+                          std::string(what) + " toplevel_id mismatch");
+            }
+            CHECK_MSG(count_request_events(harness, mark, ev_type, toplevel_id) == 1,
+                      std::string(what) + " must emit exactly one event");
+            const std::string configure_what = std::string("configure after ") + what;
+            const bool configured = client_wait(
+                client.display,
+                [&]() {
+                    return toplevel.configure_count > prev_configure_count &&
+                           toplevel.surface_configure_count > prev_surface_configure_count;
+                },
+                configure_what.c_str());
+            CHECK_MSG(configured, "timeout waiting for configure after " + std::string(what));
+            if (configured) {
+                CHECK_MSG(toplevel.configure_serial != 0,
+                          "configure serial after " + std::string(what) + " must be nonzero");
+                xdg_surface_ack_configure(toplevel.xdg_surface, toplevel.configure_serial);
+            }
+        };
+
+        send_state_request([&]() { xdg_toplevel_set_maximized(toplevel.xdg_toplevel); },
+                           WM_EVENT_TOPLEVEL_MAXIMIZE, "maximize");
+        send_state_request(
+            [&]() { xdg_toplevel_set_fullscreen(toplevel.xdg_toplevel, nullptr); },
+            WM_EVENT_TOPLEVEL_FULLSCREEN, "fullscreen");
+        send_state_request([&]() { xdg_toplevel_set_minimized(toplevel.xdg_toplevel); },
+                           WM_EVENT_TOPLEVEL_MINIMIZE, "minimize");
+
+        const std::string long_title(400, 'Q');
+        const std::string expected_long_title = long_title.substr(0, 255);
+        mark = request_count(harness);
+        xdg_toplevel_set_title(toplevel.xdg_toplevel, long_title.c_str());
+        CHECK_MSG(wl_display_flush(client.display) >= 0, "flush after long title failed");
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after long title failed");
+        auto long_events = collect_request_events(harness, mark, WM_EVENT_TOPLEVEL_SET_TITLE);
+        CHECK_MSG(long_events.size() == 1,
+                  "long title must emit exactly one toplevel_set_title event");
+        if (!long_events.empty()) {
+            const RequestEvent& ev = long_events.front();
+            CHECK_MSG(ev.has_payload, "long title event missing payload");
+            CHECK_MSG(ev.id == toplevel_id, "long title callback id mismatch");
+            CHECK_MSG(ev.toplevel_id == toplevel_id, "long title toplevel_id mismatch");
+            CHECK_MSG(ev.string_terminated, "long title payload must be NUL-terminated");
+            CHECK_MSG(ev.title.size() == 255, "long title payload must be truncated to 255 bytes");
+            CHECK_MSG(!ev.title.empty(), "long title payload must not be empty");
+            CHECK_MSG(ev.title == expected_long_title,
+                      "long title payload must equal truncated requested title");
+        }
+
+        mark = request_count(harness);
+        xdg_toplevel_set_title(toplevel.xdg_toplevel, "After Long Title");
+        CHECK_MSG(wl_display_flush(client.display) >= 0, "flush after sentinel title failed");
+        auto sentinel_ev = wait_request_event(harness, mark, WM_EVENT_TOPLEVEL_SET_TITLE,
+                                              "title after long title");
+        if (sentinel_ev.has_value()) {
+            CHECK_MSG(sentinel_ev->has_payload, "sentinel title event missing payload");
+            CHECK_MSG(sentinel_ev->id == toplevel_id,
+                      "sentinel title callback id mismatch");
+            CHECK_MSG(sentinel_ev->toplevel_id == toplevel_id,
+                      "sentinel title toplevel_id mismatch");
+            CHECK_MSG(sentinel_ev->string_terminated,
+                      "sentinel title payload must be NUL-terminated");
+            CHECK_MSG(sentinel_ev->title == "After Long Title",
+                      "sentinel title payload mismatch: '" + sentinel_ev->title + "'");
+        }
+        CHECK_MSG(count_request_events(harness, mark, WM_EVENT_TOPLEVEL_SET_TITLE,
+                                       toplevel_id) == 1,
+                  "sentinel title must emit exactly one toplevel_set_title event");
+
+        xdg_toplevel_destroy(toplevel.xdg_toplevel);
+        toplevel.xdg_toplevel = nullptr;
+        xdg_surface_destroy(toplevel.xdg_surface);
+        toplevel.xdg_surface = nullptr;
+        wl_surface_destroy(toplevel.surface);
+        toplevel.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after request test toplevel destroy failed");
+    }
+
+    runner.stop();
+    CHECK_MSG(runner.rc == 0,
+              "wlr_bridge_run must return 0 after terminate in request test, got " +
+                  std::to_string(runner.rc));
+}
+
 } // namespace
 
 int main() {
     test_xdg_shell_toplevel_lifecycle();
+    test_xdg_shell_toplevel_requests();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
