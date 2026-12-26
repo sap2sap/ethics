@@ -163,6 +163,42 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_layer_surface) {
 		wm_bridge_handle_layer_destroy);
 }
 
+bool wlr_bridge_layer_get_info(WlrBridge *bridge, uint64_t surface_id,
+		WmLayerInfo *info) {
+	if (bridge == NULL || info == NULL || surface_id == 0) {
+		return false;
+	}
+	WmBridgeLayer *entry = NULL;
+	struct wlr_layer_surface_v1 *layer_surface = NULL;
+	wl_list_for_each(entry, &bridge->layers, link) {
+		if (entry->surface_id == surface_id && entry->layer_surface != NULL) {
+			layer_surface = entry->layer_surface;
+			break;
+		}
+	}
+	if (layer_surface == NULL) {
+		return false;
+	}
+	const struct wlr_layer_surface_v1_state *current =
+		&layer_surface->current;
+	*info = (WmLayerInfo){0};
+	info->surface_id = surface_id;
+	info->layer = (uint32_t)current->layer;
+	info->anchor = current->anchor;
+	info->desired_width = current->desired_width;
+	info->desired_height = current->desired_height;
+	info->margin_top = current->margin.top;
+	info->margin_right = current->margin.right;
+	info->margin_bottom = current->margin.bottom;
+	info->margin_left = current->margin.left;
+	info->exclusive_zone = current->exclusive_zone;
+	info->exclusive_edge =
+		(uint32_t)wlr_layer_surface_v1_get_exclusive_edge(layer_surface);
+	info->keyboard_interactivity =
+		(uint32_t)current->keyboard_interactive;
+	return true;
+}
+
 bool wm_bridge_layer_shell_init(WlrBridge *bridge) {
 	if (bridge == NULL || bridge->display == NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "layer_shell",

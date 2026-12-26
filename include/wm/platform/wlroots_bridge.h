@@ -84,6 +84,16 @@ typedef struct {
     uint32_t min_width, min_height;
     uint32_t max_width, max_height;
 } WmToplevelInfo;
+typedef struct {
+    uint64_t surface_id;
+    uint32_t layer;
+    uint32_t anchor;
+    uint32_t desired_width, desired_height;
+    int32_t margin_top, margin_right, margin_bottom, margin_left;
+    int32_t exclusive_zone;
+    uint32_t exclusive_edge;
+    uint32_t keyboard_interactivity;
+} WmLayerInfo;
 WlrBridge *wlr_bridge_create(WmEventFn, void*);
 bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name);
 void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void *userdata);
@@ -92,6 +102,7 @@ bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
 bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *info);
 bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id, WmSurfaceInfo *info);
 bool wlr_bridge_toplevel_get_info(WlrBridge *bridge, uint64_t toplevel_id, WmToplevelInfo *info);
+bool wlr_bridge_layer_get_info(WlrBridge *bridge, uint64_t surface_id, WmLayerInfo *info);
 bool wlr_bridge_output_schedule_frame(WlrBridge *bridge, WmOutputId id);
 bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id, float scale);
 bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t transform);

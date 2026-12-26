@@ -117,12 +117,25 @@ struct MapProbe {
     WmSurfaceInfo info{};
 };
 
+struct LayerProbe {
+    uint64_t id = 0;
+    uint32_t event_type = 0;
+    bool ok = false;
+    bool null_info_rejected = false;
+    bool null_bridge_rejected = false;
+    bool zero_id_rejected = false;
+    bool unknown_id_rejected = false;
+    WmLayerInfo info{};
+};
+
 struct Harness {
     std::mutex mu;
     std::condition_variable cv;
     WlrBridge* bridge = nullptr;
     std::vector<SurfaceEvent> events;
     std::vector<MapProbe> map_probes;
+    std::vector<LayerProbe> layer_probes;
+    bool probe_layer = false;
     int output_added = 0;
 };
 
@@ -158,6 +171,20 @@ void bridge_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
         probe.null_rejected = !wlr_bridge_surface_info(h->bridge, id, nullptr);
         probe.ok = wlr_bridge_surface_info(h->bridge, id, &probe.info);
         h->map_probes.push_back(probe);
+    }
+    if (h->probe_layer && h->bridge != nullptr && is_surface_event(type)) {
+        LayerProbe probe{};
+        probe.id = id;
+        probe.event_type = type;
+        WmLayerInfo scratch{};
+        probe.ok = wlr_bridge_layer_get_info(h->bridge, id, &probe.info);
+        probe.null_info_rejected = !wlr_bridge_layer_get_info(h->bridge, id, nullptr);
+        probe.null_bridge_rejected =
+            !wlr_bridge_layer_get_info(nullptr, id, &scratch);
+        probe.zero_id_rejected = !wlr_bridge_layer_get_info(h->bridge, 0, &scratch);
+        probe.unknown_id_rejected = !wlr_bridge_layer_get_info(
+            h->bridge, UINT64_C(0x7fffffffffffffff), &scratch);
+        h->layer_probes.push_back(probe);
     }
     h->cv.notify_all();
 }
@@ -245,6 +272,18 @@ std::optional<MapProbe> find_map_probe(Harness& h, uint64_t id) {
     return std::nullopt;
 }
 
+std::optional<LayerProbe> find_layer_probe(Harness& h, uint64_t id,
+                                           WmEventType type) {
+    std::lock_guard<std::mutex> lock(h.mu);
+    for (const LayerProbe& probe : h.layer_probes) {
+        if (probe.id == id &&
+            probe.event_type == static_cast<uint32_t>(type)) {
+            return probe;
+        }
+    }
+    return std::nullopt;
+}
+
 void surface_handle_enter(void*, wl_surface*, wl_output*) {}
 void surface_handle_leave(void*, wl_surface*, wl_output*) {}
 void surface_handle_preferred_scale(void*, wl_surface*, int32_t) {}
@@ -284,6 +323,33 @@ constexpr uint32_t kAnchorTop = 1;
 constexpr uint32_t kAnchorBottom = 2;
 constexpr uint32_t kAnchorLeft = 4;
 constexpr uint32_t kAnchorRight = 8;
+constexpr uint32_t kExclusiveEdgeTop = 1;
+constexpr uint32_t kKeyboardInteractivityExclusive = 1;
+constexpr uint32_t kOpSetExclusiveZone = 2;
+constexpr uint32_t kOpSetMargin = 3;
+constexpr uint32_t kOpSetKeyboardInteractivity = 4;
+
+void layer_surface_set_exclusive_zone(zwlr_layer_surface_v1* surface,
+                                      int32_t zone) {
+    auto* proxy = reinterpret_cast<wl_proxy*>(surface);
+    wl_proxy_marshal_flags(proxy, kOpSetExclusiveZone, nullptr,
+                           wl_proxy_get_version(proxy), 0, zone);
+}
+
+void layer_surface_set_margin(zwlr_layer_surface_v1* surface, int32_t top,
+                              int32_t right, int32_t bottom, int32_t left) {
+    auto* proxy = reinterpret_cast<wl_proxy*>(surface);
+    wl_proxy_marshal_flags(proxy, kOpSetMargin, nullptr,
+                           wl_proxy_get_version(proxy), 0, top, right, bottom,
+                           left);
+}
+
+void layer_surface_set_keyboard_interactivity(zwlr_layer_surface_v1* surface,
+                                              uint32_t interactivity) {
+    auto* proxy = reinterpret_cast<wl_proxy*>(surface);
+    wl_proxy_marshal_flags(proxy, kOpSetKeyboardInteractivity, nullptr,
+                           wl_proxy_get_version(proxy), 0, interactivity);
+}
 
 void layer_surface_handle_configure(void* data, uint32_t serial,
                                     uint32_t width, uint32_t height) {
@@ -904,11 +970,184 @@ void test_layer_shell_no_output() {
                   std::to_string(runner.rc));
 }
 
+void test_layer_info() {
+    TempDir temp("info");
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    EnvGuard wayland_socket("WAYLAND_SOCKET");
+    set_test_env(temp, "1", "640x480");
+
+    WmLayerInfo scratch{};
+    CHECK_MSG(!wlr_bridge_layer_get_info(nullptr, 1, &scratch),
+              "layer_get_info must reject null bridge");
+    CHECK_MSG(!wlr_bridge_layer_get_info(nullptr, 0, nullptr),
+              "layer_get_info must reject null bridge and null info");
+
+    const std::string socket_name =
+        "ethics-layer-info-test-" + std::to_string(static_cast<long long>(::getpid()));
+
+    Harness harness;
+    BridgeRunner runner;
+    CHECK_MSG(runner.start(harness, socket_name),
+              "failed to start layer info headless bridge");
+    if (runner.bridge == nullptr) {
+        return;
+    }
+    CHECK_MSG(wait_until(harness, [&]() { return harness.output_added == 1; },
+                         "headless output added for layer info"),
+              "headless output must be available before layer info test");
+
+    {
+        Client client;
+        if (!setup_client(client, socket_name)) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(harness.mu);
+            harness.probe_layer = true;
+        }
+        const int32_t buffer_width = 320;
+        const int32_t buffer_height = 200;
+        ShmBuffer shm;
+        CHECK_MSG(create_shm_buffer(temp, client.shm, buffer_width, buffer_height, &shm),
+                  "failed to create shm buffer for layer info");
+        if (shm.buffer == nullptr) {
+            return;
+        }
+
+        LayerSurfaceState state;
+        CHECK_MSG(create_layer_surface(client, state, "ethics-layer-info"),
+                  "failed to create layer surface for info test");
+        if (state.layer_surface == nullptr) {
+            return;
+        }
+        ethics_layer_surface_set_size(state.layer_surface, 320, 200);
+        ethics_layer_surface_set_anchor(
+            state.layer_surface, kAnchorTop | kAnchorLeft | kAnchorRight);
+        layer_surface_set_margin(state.layer_surface, 7, 11, 13, 17);
+        layer_surface_set_exclusive_zone(state.layer_surface, 42);
+        layer_surface_set_keyboard_interactivity(
+            state.layer_surface, kKeyboardInteractivityExclusive);
+        size_t mark = event_count(harness);
+        if (!receive_configure(client, state, 320, 200,
+                               "layer info surface configure")) {
+            return;
+        }
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after layer info configure failed");
+        auto commit_ev = wait_new_event(harness, mark, WM_EVENT_SURFACE_COMMIT, {},
+                                        "layer info initial commit event");
+        if (!commit_ev.has_value()) {
+            return;
+        }
+        const uint64_t layer_id = commit_ev->id;
+        CHECK_MSG(layer_id != 0, "layer info surface id must be nonzero");
+
+        mark = event_count(harness);
+        wl_surface_attach(state.surface, shm.buffer, 0, 0);
+        wl_surface_damage(state.surface, 0, 0, buffer_width, buffer_height);
+        wl_surface_commit(state.surface);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after layer info map commit failed");
+        auto map_ev = wait_new_event(
+            harness, mark, WM_EVENT_SURFACE_MAP,
+            [&](uint64_t id) { return id == layer_id; },
+            "layer info surface map event");
+        if (!map_ev.has_value()) {
+            return;
+        }
+
+        auto probe = find_layer_probe(harness, layer_id, WM_EVENT_SURFACE_MAP);
+        CHECK_MSG(probe.has_value(), "missing layer info probe for mapped layer surface");
+        if (!probe.has_value()) {
+            return;
+        }
+        CHECK_MSG(probe->ok, "valid layer surface must resolve via layer_get_info");
+        CHECK_MSG(probe->null_info_rejected,
+                  "layer_get_info must reject null info pointer");
+        CHECK_MSG(probe->null_bridge_rejected,
+                  "layer_get_info must reject null bridge");
+        CHECK_MSG(probe->zero_id_rejected,
+                  "layer_get_info must reject surface id 0");
+        CHECK_MSG(probe->unknown_id_rejected,
+                  "layer_get_info must reject unknown surface id");
+        CHECK_MSG(probe->ok && probe->info.surface_id == layer_id,
+                  "layer_get_info surface_id mismatch");
+        CHECK_MSG(probe->ok && probe->info.layer == kLayerTop,
+                  "layer_get_info layer mismatch");
+        CHECK_MSG(probe->ok &&
+                      probe->info.anchor ==
+                          (kAnchorTop | kAnchorLeft | kAnchorRight),
+                  "layer_get_info anchor mismatch");
+        CHECK_MSG(probe->ok && probe->info.desired_width == 320 &&
+                      probe->info.desired_height == 200,
+                  "layer_get_info desired size mismatch");
+        CHECK_MSG(probe->ok && probe->info.margin_top == 7 &&
+                      probe->info.margin_right == 11 &&
+                      probe->info.margin_bottom == 13 &&
+                      probe->info.margin_left == 17,
+                  "layer_get_info margins mismatch");
+        CHECK_MSG(probe->ok && probe->info.exclusive_zone == 42,
+                  "layer_get_info exclusive zone mismatch");
+        CHECK_MSG(probe->ok && probe->info.exclusive_edge == kExclusiveEdgeTop,
+                  "layer_get_info exclusive edge must match get_exclusive_edge");
+        CHECK_MSG(probe->ok &&
+                      probe->info.keyboard_interactivity ==
+                          kKeyboardInteractivityExclusive,
+                  "layer_get_info keyboard interactivity mismatch");
+
+        mark = event_count(harness);
+        wl_surface* plain = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(plain != nullptr, "failed to create non-layer surface");
+        if (plain != nullptr) {
+            wl_surface_add_listener(plain, &surface_listener(), nullptr);
+            wl_surface_attach(plain, shm.buffer, 0, 0);
+            wl_surface_damage(plain, 0, 0, buffer_width, buffer_height);
+            wl_surface_commit(plain);
+            CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                      "roundtrip after non-layer surface commit failed");
+            auto plain_ev = wait_new_event(
+                harness, mark, WM_EVENT_SURFACE_COMMIT,
+                [&](uint64_t id) { return id != layer_id; },
+                "non-layer surface commit event");
+            if (plain_ev.has_value()) {
+                auto plain_probe = find_layer_probe(
+                    harness, plain_ev->id, WM_EVENT_SURFACE_COMMIT);
+                CHECK_MSG(plain_probe.has_value(),
+                          "missing layer info probe for non-layer surface");
+                if (plain_probe.has_value()) {
+                    CHECK_MSG(!plain_probe->ok,
+                              "non-layer surface must be rejected by layer_get_info");
+                }
+            }
+            wl_surface_destroy(plain);
+            CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                      "roundtrip after non-layer surface destroy failed");
+        }
+
+        ethics_layer_surface_destroy(state.layer_surface);
+        state.layer_surface = nullptr;
+        wl_surface_destroy(state.surface);
+        state.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after layer info surface destroy failed");
+    }
+
+    runner.stop();
+    CHECK_MSG(runner.rc == 0,
+              "wlr_bridge_run must return 0 after terminate in layer info test, got " +
+                  std::to_string(runner.rc));
+}
+
 } // namespace
 
 int main() {
     test_layer_shell_lifecycle();
     test_layer_shell_no_output();
+    test_layer_info();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
