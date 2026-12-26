@@ -24,8 +24,12 @@ void banner_set_gl(std::string_view renderer, std::string_view version) {
     info.gl_version = version.empty() ? std::string("unknown") : std::string(version);
 }
 
-void print_banner_head(const std::string& config_path, const std::vector<ConfigError>& errors) {
+void print_banner_start() {
     std::fputs("ethics starting...\n", stdout);
+    std::fflush(stdout);
+}
+
+void print_banner_errors(const std::string& config_path, const std::vector<ConfigError>& errors) {
     std::fputs("--\n", stdout);
     if (!errors.empty()) {
         const std::string warn = ansi_warn("!! WARN !!");
@@ -36,6 +40,11 @@ void print_banner_head(const std::string& config_path, const std::vector<ConfigE
                      config_path.c_str(), lines.c_str());
     }
     std::fflush(stdout);
+}
+
+void print_banner_head(const std::string& config_path, const std::vector<ConfigError>& errors) {
+    print_banner_start();
+    print_banner_errors(config_path, errors);
 }
 
 void print_banner_info() {

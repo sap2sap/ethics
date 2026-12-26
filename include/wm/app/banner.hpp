@@ -23,6 +23,8 @@ struct BannerInfo {
 };
 
 void banner_set_gl(std::string_view renderer, std::string_view version);
+void print_banner_start();
+void print_banner_errors(const std::string& config_path, const std::vector<ConfigError>& errors);
 void print_banner_head(const std::string& config_path, const std::vector<ConfigError>& errors);
 void print_banner_info();
 void print_banner_tail();

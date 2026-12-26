@@ -1,4 +1,5 @@
 #include "version.hpp"
+#include "wm/app/lifecycle.hpp"
 #include "wm/config/active.hpp"
 #include "wm/config/load.hpp"
 #include "wm/util/log.hpp"
@@ -106,6 +107,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    wm::lifecycle_start();
     wm::log::init_from_env();
     const std::filesystem::path config_file = wm::config_file_path(config_path);
     wm::ConfigResult loaded = wm::load_config(config_file);
@@ -121,5 +123,8 @@ int main(int argc, char** argv) {
     LOG_D("main", "config=%s socket=%s",
           config_path.empty() ? "<default>" : config_path.c_str(),
           socket_name.empty() ? "<default>" : socket_name.c_str());
+    wm::lifecycle_config_loaded(config_file.string(), loaded.errors);
+    wm::lifecycle_renderer_ready("unknown", "unknown");
+    wm::lifecycle_backend_ready();
     return 0;
 }
