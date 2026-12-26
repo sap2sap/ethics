@@ -41,6 +41,8 @@ struct wlr_output;
 struct wlr_output_layout;
 struct wlr_xdg_output_manager_v1;
 struct wlr_swapchain;
+struct wlr_seat;
+struct wlr_input_device;
 
 typedef struct WmIdTable {
 	void **values;
@@ -80,8 +82,11 @@ struct WlrBridge {
 	struct wlr_compositor *compositor;
 	struct wlr_subcompositor *subcompositor;
 	struct wlr_data_device_manager *data_device_manager;
+	struct wlr_seat *seat;
 	struct wl_listener new_output;
 	struct wl_listener new_input;
+	struct wl_listener seat_new_input;
+	struct wl_list seat_devices;
 	struct wl_list outputs;
 	WmIdTable output_ids;
 	struct wl_event_source *headless_idle;
@@ -104,6 +109,10 @@ void wm_bridge_renderer_finish(WlrBridge *bridge);
 
 bool wm_bridge_core_init(WlrBridge *bridge);
 void wm_bridge_core_finish(WlrBridge *bridge);
+
+bool wm_bridge_seat_init(WlrBridge *bridge);
+void wm_bridge_seat_finish(WlrBridge *bridge);
+void wm_bridge_seat_update_capabilities(WlrBridge *bridge);
 
 void wm_id_table_init(WmIdTable *table);
 void wm_id_table_destroy(WmIdTable *table);

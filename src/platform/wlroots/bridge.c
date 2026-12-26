@@ -107,6 +107,7 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 		return NULL;
 	}
 	wl_list_init(&bridge->outputs);
+	wl_list_init(&bridge->seat_devices);
 	wm_id_table_init(&bridge->output_ids);
 	bridge->display = wl_display_create();
 	if (bridge->display == NULL) {
@@ -129,6 +130,10 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 		return NULL;
 	}
 	if (!wm_bridge_core_init(bridge)) {
+		wlr_bridge_destroy(bridge);
+		return NULL;
+	}
+	if (!wm_bridge_seat_init(bridge)) {
 		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
@@ -313,6 +318,7 @@ void wlr_bridge_destroy(WlrBridge *bridge) {
 		wl_display_destroy_clients(bridge->display);
 	}
 	wm_bridge_core_finish(bridge);
+	wm_bridge_seat_finish(bridge);
 	wm_bridge_renderer_finish(bridge);
 	wm_bridge_backend_finish(bridge);
 	wm_id_table_destroy(&bridge->output_ids);
