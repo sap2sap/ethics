@@ -1,4 +1,5 @@
 #include "wm/platform/wlroots_bridge.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <wayland-client.h>
@@ -610,6 +611,30 @@ const wl_seat_listener& seat_listener() {
     return listener;
 }
 
+struct DecorationState {
+    zxdg_toplevel_decoration_v1* decoration = nullptr;
+    int configure_count = 0;
+    uint32_t last_mode = 0;
+    std::vector<uint32_t> modes;
+};
+
+void decoration_handle_configure(void* data, zxdg_toplevel_decoration_v1*, uint32_t mode) {
+    auto* state = static_cast<DecorationState*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    state->configure_count++;
+    state->last_mode = mode;
+    state->modes.push_back(mode);
+}
+
+const zxdg_toplevel_decoration_v1_listener& decoration_listener_instance() {
+    static const zxdg_toplevel_decoration_v1_listener listener = {
+        decoration_handle_configure,
+    };
+    return listener;
+}
+
 struct Client {
     wl_display* display = nullptr;
     wl_registry* registry = nullptr;
@@ -617,8 +642,13 @@ struct Client {
     wl_shm* shm = nullptr;
     wl_seat* seat = nullptr;
     xdg_wm_base* wm_base = nullptr;
+    zxdg_decoration_manager_v1* decoration_manager = nullptr;
+    std::vector<std::string> globals;
 
     ~Client() {
+        if (decoration_manager != nullptr) {
+            zxdg_decoration_manager_v1_destroy(decoration_manager);
+        }
         if (wm_base != nullptr) {
             xdg_wm_base_destroy(wm_base);
         }
@@ -647,6 +677,10 @@ void registry_handle_global(void* data, wl_registry* registry, uint32_t name,
     if (client == nullptr) {
         return;
     }
+    if (interface == nullptr) {
+        return;
+    }
+    client->globals.emplace_back(interface);
     if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
         const uint32_t bind_version = version < 4u ? version : 4u;
         client->compositor = static_cast<wl_compositor*>(
@@ -665,6 +699,11 @@ void registry_handle_global(void* data, wl_registry* registry, uint32_t name,
         const uint32_t bind_version = version < 6u ? version : 6u;
         client->wm_base = static_cast<xdg_wm_base*>(
             wl_registry_bind(registry, name, &xdg_wm_base_interface, bind_version));
+    } else if (std::strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        const uint32_t bind_version = version < 2u ? version : 2u;
+        client->decoration_manager = static_cast<zxdg_decoration_manager_v1*>(
+            wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface,
+                             bind_version));
     }
 }
 
@@ -2524,6 +2563,179 @@ void test_xdg_shell_popup_unconstrain() {
                   std::to_string(runner.rc));
 }
 
+void test_xdg_shell_decoration_globals() {
+    TempDir temp("decoration");
+    EnvGuard xdg("XDG_RUNTIME_DIR");
+    EnvGuard backends("WLR_BACKENDS");
+    EnvGuard outputs("ETHICS_HEADLESS_OUTPUTS");
+    EnvGuard size("ETHICS_HEADLESS_SIZE");
+    EnvGuard display("WAYLAND_DISPLAY");
+    EnvGuard wayland_socket("WAYLAND_SOCKET");
+    ::setenv("XDG_RUNTIME_DIR", temp.path.c_str(), 1);
+    ::setenv("WLR_BACKENDS", "headless", 1);
+    ::setenv("ETHICS_HEADLESS_OUTPUTS", "1", 1);
+    ::setenv("ETHICS_HEADLESS_SIZE", "640x480", 1);
+    ::unsetenv("WAYLAND_DISPLAY");
+    ::unsetenv("WAYLAND_SOCKET");
+
+    const std::string socket_name =
+        "ethics-xdg-deco-test-" + std::to_string(static_cast<long long>(::getpid()));
+
+    Harness harness;
+    BridgeRunner runner;
+    CHECK_MSG(runner.start(harness, socket_name),
+              "failed to start headless bridge for decoration test");
+    if (runner.bridge == nullptr) {
+        return;
+    }
+
+    {
+        Client client;
+        client.display = wl_display_connect(socket_name.c_str());
+        CHECK_MSG(client.display != nullptr, "decoration test wl_display_connect failed");
+        if (client.display == nullptr) {
+            return;
+        }
+        client.registry = wl_display_get_registry(client.display);
+        CHECK_MSG(client.registry != nullptr, "decoration test wl_display_get_registry failed");
+        if (client.registry == nullptr) {
+            return;
+        }
+        wl_registry_add_listener(client.registry, &registry_listener(), &client);
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "decoration test initial roundtrip failed");
+
+        auto advertised = [&](const char* name) {
+            return std::find(client.globals.begin(), client.globals.end(), name) !=
+                   client.globals.end();
+        };
+        CHECK_MSG(advertised("zxdg_decoration_manager_v1"),
+                  "registry must advertise zxdg_decoration_manager_v1 global");
+        CHECK_MSG(advertised("wp_viewporter"),
+                  "registry must advertise wp_viewporter global");
+        CHECK_MSG(advertised("wp_fractional_scale_manager_v1"),
+                  "registry must advertise wp_fractional_scale_manager_v1 global");
+        CHECK_MSG(advertised("wp_single_pixel_buffer_manager_v1"),
+                  "registry must advertise wp_single_pixel_buffer_manager_v1 global");
+        CHECK_MSG(client.compositor != nullptr, "wl_compositor global missing");
+        CHECK_MSG(client.wm_base != nullptr, "xdg_wm_base global missing");
+        CHECK_MSG(client.decoration_manager != nullptr,
+                  "zxdg_decoration_manager_v1 bind failed");
+        if (client.compositor == nullptr || client.wm_base == nullptr ||
+            client.decoration_manager == nullptr) {
+            return;
+        }
+        xdg_wm_base_add_listener(client.wm_base, &wm_base_listener_instance(), &client);
+
+        ToplevelState toplevel;
+        toplevel.surface = wl_compositor_create_surface(client.compositor);
+        CHECK_MSG(toplevel.surface != nullptr,
+                  "failed to create decoration test surface");
+        if (toplevel.surface == nullptr) {
+            return;
+        }
+        wl_surface_add_listener(toplevel.surface, &surface_listener(), nullptr);
+        toplevel.xdg_surface =
+            xdg_wm_base_get_xdg_surface(client.wm_base, toplevel.surface);
+        CHECK_MSG(toplevel.xdg_surface != nullptr,
+                  "failed to create decoration test xdg_surface");
+        if (toplevel.xdg_surface == nullptr) {
+            return;
+        }
+        xdg_surface_add_listener(toplevel.xdg_surface,
+                                 &xdg_surface_listener_instance(), &toplevel);
+        toplevel.xdg_toplevel = xdg_surface_get_toplevel(toplevel.xdg_surface);
+        CHECK_MSG(toplevel.xdg_toplevel != nullptr,
+                  "failed to create decoration test toplevel");
+        if (toplevel.xdg_toplevel == nullptr) {
+            return;
+        }
+        xdg_toplevel_add_listener(toplevel.xdg_toplevel,
+                                  &xdg_toplevel_listener_instance(), &toplevel);
+
+        DecorationState decoration;
+        decoration.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
+            client.decoration_manager, toplevel.xdg_toplevel);
+        CHECK_MSG(decoration.decoration != nullptr,
+                  "failed to create toplevel decoration");
+        if (decoration.decoration == nullptr) {
+            return;
+        }
+        zxdg_toplevel_decoration_v1_add_listener(
+            decoration.decoration, &decoration_listener_instance(), &decoration);
+
+        wl_surface_commit(toplevel.surface);
+        const bool initial_configured = client_wait(
+            client.display,
+            [&]() {
+                return toplevel.configure_count > 0 &&
+                       toplevel.surface_configure_count > 0 &&
+                       decoration.configure_count > 0;
+            },
+            "initial configure with decoration mode");
+        CHECK_MSG(initial_configured,
+                  "timeout waiting for initial configure with decoration mode");
+        if (initial_configured) {
+            CHECK_MSG(ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE == 2u,
+                      "server-side decoration mode enum must equal 2");
+            CHECK_MSG(decoration.configure_count == 1,
+                      "initial decoration must receive exactly one configure, got " +
+                          std::to_string(decoration.configure_count));
+            CHECK_MSG(decoration.last_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE,
+                      "initial decoration mode must be SERVER_SIDE (2), got " +
+                          std::to_string(decoration.last_mode));
+            CHECK_MSG(toplevel.configure_serial != 0,
+                      "initial configure serial must be nonzero");
+
+            const int prev_count = decoration.configure_count;
+            const uint32_t prev_serial = toplevel.configure_serial;
+            zxdg_toplevel_decoration_v1_set_mode(
+                decoration.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+            CHECK_MSG(wl_display_flush(client.display) >= 0,
+                      "flush after client-side decoration mode request failed");
+            const bool responded = client_wait(
+                client.display,
+                [&]() {
+                    return decoration.configure_count > prev_count &&
+                           toplevel.configure_serial != prev_serial;
+                },
+                "decoration configure after client-side mode request");
+            CHECK_MSG(responded,
+                      "timeout waiting for decoration configure after client-side mode request");
+            if (responded) {
+                CHECK_MSG(decoration.last_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE,
+                          "decoration mode after client-side request must be forced "
+                          "SERVER_SIDE (2), got " +
+                              std::to_string(decoration.last_mode));
+                CHECK_MSG(toplevel.configure_serial != 0,
+                          "configure serial after client-side request must be nonzero");
+                xdg_surface_ack_configure(toplevel.xdg_surface,
+                                          toplevel.configure_serial);
+            }
+            CHECK_MSG(std::find(decoration.modes.begin(), decoration.modes.end(),
+                                ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE) ==
+                          decoration.modes.end(),
+                      "decoration configure must never report CLIENT_SIDE mode");
+        }
+
+        zxdg_toplevel_decoration_v1_destroy(decoration.decoration);
+        decoration.decoration = nullptr;
+        xdg_toplevel_destroy(toplevel.xdg_toplevel);
+        toplevel.xdg_toplevel = nullptr;
+        xdg_surface_destroy(toplevel.xdg_surface);
+        toplevel.xdg_surface = nullptr;
+        wl_surface_destroy(toplevel.surface);
+        toplevel.surface = nullptr;
+        CHECK_MSG(wl_display_roundtrip(client.display) >= 0,
+                  "roundtrip after decoration test toplevel destroy failed");
+    }
+
+    runner.stop();
+    CHECK_MSG(runner.rc == 0,
+              "wlr_bridge_run must return 0 after terminate in decoration test, got " +
+                  std::to_string(runner.rc));
+}
+
 } // namespace
 
 int main() {
@@ -2532,6 +2744,7 @@ int main() {
     test_xdg_shell_toplevel_configure_close();
     test_xdg_shell_toplevel_info();
     test_xdg_shell_popup_unconstrain();
+    test_xdg_shell_decoration_globals();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

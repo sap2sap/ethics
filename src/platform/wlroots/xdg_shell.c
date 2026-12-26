@@ -3,12 +3,26 @@
 #include <stdlib.h>
 
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_single_pixel_buffer_v1.h>
+#include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
 
 #include "wm/util/log_c.h"
 
 #define WM_XDG_SHELL_VERSION 6u
+#define WM_FRACTIONAL_SCALE_VERSION 1u
+
+typedef struct WmBridgeDecoration {
+	struct wl_list link;
+	WlrBridge *bridge;
+	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	struct wl_listener request_mode;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+} WmBridgeDecoration;
 
 static void wm_bridge_toplevel_free(WmBridgeToplevel *entry) {
 	if (entry == NULL) {
@@ -50,6 +64,103 @@ static void wm_bridge_toplevel_free(WmBridgeToplevel *entry) {
 	wl_list_remove(&entry->link);
 	wl_list_init(&entry->link);
 	free(entry);
+}
+
+static void wm_bridge_decoration_free(WmBridgeDecoration *entry) {
+	if (entry == NULL) {
+		return;
+	}
+	if (entry->request_mode.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->request_mode);
+	}
+	if (entry->commit.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->commit);
+	}
+	if (entry->destroy.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->destroy);
+	}
+	wl_list_remove(&entry->link);
+	wl_list_init(&entry->link);
+	free(entry);
+}
+
+static void wm_bridge_decoration_apply_server_side(
+		WmBridgeDecoration *entry) {
+	if (entry == NULL || entry->decoration == NULL) {
+		return;
+	}
+	struct wlr_xdg_toplevel_decoration_v1 *decoration = entry->decoration;
+	if (decoration->toplevel == NULL ||
+			decoration->toplevel->base == NULL ||
+			!decoration->toplevel->base->initialized) {
+		return;
+	}
+	if (entry->commit.link.next != NULL) {
+		WM_LISTENER_DETACH(&entry->commit);
+	}
+	wlr_xdg_toplevel_decoration_v1_set_mode(decoration,
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_decoration_commit) {
+	(void)data;
+	WmBridgeDecoration *entry = (WmBridgeDecoration *)((char *)listener -
+		offsetof(WmBridgeDecoration, commit));
+	if (entry == NULL) {
+		return;
+	}
+	wm_bridge_decoration_apply_server_side(entry);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_decoration_request_mode) {
+	(void)data;
+	WmBridgeDecoration *entry = (WmBridgeDecoration *)((char *)listener -
+		offsetof(WmBridgeDecoration, request_mode));
+	if (entry == NULL) {
+		return;
+	}
+	wm_bridge_decoration_apply_server_side(entry);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_decoration_destroy) {
+	(void)data;
+	WmBridgeDecoration *entry = (WmBridgeDecoration *)((char *)listener -
+		offsetof(WmBridgeDecoration, destroy));
+	if (entry == NULL) {
+		return;
+	}
+	wm_bridge_decoration_free(entry);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_new_toplevel_decoration) {
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener,
+		new_toplevel_decoration);
+	struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
+	if (bridge == NULL || decoration == NULL) {
+		return;
+	}
+	WmBridgeDecoration *entry = calloc(1, sizeof(*entry));
+	if (entry == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
+			"failed to allocate decoration entry");
+		return;
+	}
+	entry->bridge = bridge;
+	entry->decoration = decoration;
+	wl_list_insert(bridge->decorations.prev, &entry->link);
+	WM_LISTENER_ATTACH(&entry->request_mode,
+		&decoration->events.request_mode,
+		wm_bridge_handle_decoration_request_mode);
+	WM_LISTENER_ATTACH(&entry->destroy, &decoration->events.destroy,
+		wm_bridge_handle_decoration_destroy);
+	if (decoration->toplevel != NULL &&
+			decoration->toplevel->base != NULL &&
+			decoration->toplevel->base->surface != NULL) {
+		WM_LISTENER_ATTACH(&entry->commit,
+			&decoration->toplevel->base->surface->events.commit,
+			wm_bridge_handle_decoration_commit);
+	}
+	wm_bridge_decoration_apply_server_side(entry);
 }
 
 static void wm_bridge_popup_free(WmBridgePopup *entry) {
@@ -398,12 +509,15 @@ bool wm_bridge_xdg_shell_init(WlrBridge *bridge) {
 	}
 	if (bridge->xdg_shell != NULL ||
 			bridge->new_toplevel.link.next != NULL ||
-			bridge->new_popup.link.next != NULL) {
+			bridge->new_popup.link.next != NULL ||
+			bridge->xdg_decoration_manager != NULL ||
+			bridge->new_toplevel_decoration.link.next != NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
 			"xdg shell init requires uninitialized shell fields");
 		return false;
 	}
 	wl_list_init(&bridge->popups);
+	wl_list_init(&bridge->decorations);
 	struct wlr_xdg_shell *xdg_shell = wlr_xdg_shell_create(bridge->display,
 		WM_XDG_SHELL_VERSION);
 	if (xdg_shell == NULL) {
@@ -416,6 +530,46 @@ bool wm_bridge_xdg_shell_init(WlrBridge *bridge) {
 		&xdg_shell->events.new_toplevel, wm_bridge_handle_new_toplevel);
 	WM_LISTENER_ATTACH(&bridge->new_popup,
 		&xdg_shell->events.new_popup, wm_bridge_handle_new_popup);
+
+	struct wlr_xdg_decoration_manager_v1 *decoration_manager =
+		wlr_xdg_decoration_manager_v1_create(bridge->display);
+	if (decoration_manager == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
+			"failed to create xdg decoration manager global");
+		wm_bridge_xdg_shell_finish(bridge);
+		return false;
+	}
+	bridge->xdg_decoration_manager = decoration_manager;
+	WM_LISTENER_ATTACH(&bridge->new_toplevel_decoration,
+		&decoration_manager->events.new_toplevel_decoration,
+		wm_bridge_handle_new_toplevel_decoration);
+
+	bridge->viewporter = wlr_viewporter_create(bridge->display);
+	if (bridge->viewporter == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
+			"failed to create viewporter global");
+		wm_bridge_xdg_shell_finish(bridge);
+		return false;
+	}
+
+	bridge->fractional_scale_manager =
+		wlr_fractional_scale_manager_v1_create(bridge->display,
+			WM_FRACTIONAL_SCALE_VERSION);
+	if (bridge->fractional_scale_manager == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
+			"failed to create fractional scale manager global");
+		wm_bridge_xdg_shell_finish(bridge);
+		return false;
+	}
+
+	bridge->single_pixel_buffer_manager =
+		wlr_single_pixel_buffer_manager_v1_create(bridge->display);
+	if (bridge->single_pixel_buffer_manager == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "xdg_shell",
+			"failed to create single pixel buffer manager global");
+		wm_bridge_xdg_shell_finish(bridge);
+		return false;
+	}
 	return true;
 }
 
@@ -423,12 +577,24 @@ void wm_bridge_xdg_shell_finish(WlrBridge *bridge) {
 	if (bridge == NULL) {
 		return;
 	}
+	if (bridge->new_toplevel_decoration.link.next != NULL) {
+		WM_LISTENER_DETACH(&bridge->new_toplevel_decoration);
+	}
 	if (bridge->new_toplevel.link.next != NULL) {
 		WM_LISTENER_DETACH(&bridge->new_toplevel);
 	}
 	if (bridge->new_popup.link.next != NULL) {
 		WM_LISTENER_DETACH(&bridge->new_popup);
 	}
+	if (bridge->decorations.next != NULL && bridge->decorations.prev != NULL) {
+		WmBridgeDecoration *decoration = NULL;
+		WmBridgeDecoration *decoration_tmp = NULL;
+		wl_list_for_each_safe(decoration, decoration_tmp,
+				&bridge->decorations, link) {
+			wm_bridge_decoration_free(decoration);
+		}
+	}
+	wl_list_init(&bridge->decorations);
 	WmBridgeToplevel *entry = NULL;
 	WmBridgeToplevel *tmp = NULL;
 	wl_list_for_each_safe(entry, tmp, &bridge->toplevels, link) {
@@ -444,6 +610,10 @@ void wm_bridge_xdg_shell_finish(WlrBridge *bridge) {
 		}
 	}
 	wl_list_init(&bridge->popups);
+	bridge->xdg_decoration_manager = NULL;
+	bridge->viewporter = NULL;
+	bridge->fractional_scale_manager = NULL;
+	bridge->single_pixel_buffer_manager = NULL;
 	bridge->xdg_shell = NULL;
 }
 
