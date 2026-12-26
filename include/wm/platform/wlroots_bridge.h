@@ -18,6 +18,7 @@ typedef struct {
 typedef struct { WmOutputId output; uint32_t fbo, width, height; } WmFrameTarget;
 typedef bool (*WmDrawFrameFn)(void*, const WmFrameTarget*, const WmTextureView*, size_t);
 typedef void (*WmEventFn)(void*, uint32_t, uint64_t, const void*);
+typedef void (*WmPreDestroyFn)(void *userdata);
 typedef enum {
     WM_EVENT_NONE = 0,
     WM_EVENT_OUTPUT_ADDED,
@@ -49,6 +50,7 @@ typedef struct { uint32_t time_msec; uint32_t button; bool pressed; double x, y;
 typedef struct { uint32_t time_msec; uint32_t axis; double value; double x, y; } WmPointerAxisEvent;
 WlrBridge *wlr_bridge_create(WmEventFn, void*);
 bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name);
+void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void *userdata);
 bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
 int wlr_bridge_run(WlrBridge*);

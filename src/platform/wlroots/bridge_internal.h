@@ -49,6 +49,9 @@ typedef struct WmIdTable {
 struct WlrBridge {
 	WmEventFn event_fn;
 	void *userdata;
+	WmPreDestroyFn pre_destroy_fn;
+	void *pre_destroy_userdata;
+	bool destroying;
 	bool started;
 	char socket_name[WM_BRIDGE_SOCKET_NAME_MAX];
 	struct wl_display *display;

@@ -107,38 +107,38 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 	}
 	bridge->display = wl_display_create();
 	if (bridge->display == NULL) {
-		free(bridge);
+		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
 	bridge->event_loop = wl_display_get_event_loop(bridge->display);
 	if (bridge->event_loop == NULL) {
-		wl_display_destroy(bridge->display);
-		free(bridge);
+		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
 	bridge->event_fn = fn;
 	bridge->userdata = userdata;
 	if (!wm_bridge_backend_init(bridge)) {
-		wm_bridge_backend_finish(bridge);
-		wl_display_destroy(bridge->display);
-		free(bridge);
+		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
 	if (!wm_bridge_renderer_init(bridge)) {
-		wm_bridge_backend_finish(bridge);
-		wl_display_destroy(bridge->display);
-		free(bridge);
+		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
 	if (!wm_bridge_core_init(bridge)) {
-		wm_bridge_core_finish(bridge);
-		wm_bridge_renderer_finish(bridge);
-		wm_bridge_backend_finish(bridge);
-		wl_display_destroy(bridge->display);
-		free(bridge);
+		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
 	return bridge;
+}
+
+void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn,
+		void *userdata) {
+	if (bridge == NULL) {
+		return;
+	}
+	bridge->pre_destroy_fn = fn;
+	bridge->pre_destroy_userdata = fn != NULL ? userdata : NULL;
 }
 
 bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name) {
@@ -212,15 +212,33 @@ bool wlr_bridge_start(WlrBridge *bridge) {
 }
 
 void wlr_bridge_destroy(WlrBridge *bridge) {
-	if (bridge == NULL) {
+	if (bridge == NULL || bridge->destroying) {
 		return;
+	}
+	bridge->destroying = true;
+
+	WmPreDestroyFn pre_destroy_fn = bridge->pre_destroy_fn;
+	void *pre_destroy_userdata = bridge->pre_destroy_userdata;
+	bridge->pre_destroy_fn = NULL;
+	bridge->pre_destroy_userdata = NULL;
+	if (pre_destroy_fn != NULL) {
+		pre_destroy_fn(pre_destroy_userdata);
+	}
+
+	bridge->event_fn = NULL;
+	bridge->userdata = NULL;
+
+	if (bridge->display != NULL) {
+		wl_display_destroy_clients(bridge->display);
 	}
 	wm_bridge_core_finish(bridge);
 	wm_bridge_renderer_finish(bridge);
 	wm_bridge_backend_finish(bridge);
 	if (bridge->display != NULL) {
 		wl_display_destroy(bridge->display);
+		bridge->display = NULL;
 	}
+	bridge->event_loop = NULL;
 	free(bridge);
 }
 
