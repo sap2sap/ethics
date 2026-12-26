@@ -1,9 +1,101 @@
 #include "bridge_internal.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <wayland-server-core.h>
+#include <wlr/util/log.h>
+
+#include "wm/util/log_c.h"
+
 #define WM_ID_TABLE_INITIAL_CAPACITY 16u
+#define WM_LOG_BUFFER_BYTES 1024
+
+static bool wm_wlr_log_installed = false;
+
+static void wm_wlr_log_handler(enum wlr_log_importance importance,
+		const char *fmt, va_list args) {
+	char buffer[WM_LOG_BUFFER_BYTES];
+	buffer[0] = '\0';
+	if (fmt != NULL) {
+		va_list copy;
+		va_copy(copy, args);
+		int written = vsnprintf(buffer, sizeof(buffer), fmt, copy);
+		va_end(copy);
+		if (written < 0) {
+			buffer[0] = '\0';
+		}
+	}
+
+	int level = WM_LOG_C_INFO;
+	switch (importance) {
+	case WLR_SILENT:
+		level = WM_LOG_C_TRACE;
+		break;
+	case WLR_ERROR:
+		level = WM_LOG_C_ERROR;
+		break;
+	case WLR_INFO:
+		level = WM_LOG_C_INFO;
+		break;
+	case WLR_DEBUG:
+		level = WM_LOG_C_DEBUG;
+		break;
+	default:
+		level = WM_LOG_C_INFO;
+		break;
+	}
+	wm_log_c(level, "wlr", "%s", buffer);
+}
+
+static void wm_bridge_install_log(void) {
+	if (!wm_wlr_log_installed) {
+		wlr_log_init(WLR_DEBUG, wm_wlr_log_handler);
+		wm_wlr_log_installed = true;
+	}
+}
+
+struct wl_event_loop *wm_bridge_event_loop(WlrBridge *bridge) {
+	return bridge != NULL ? bridge->event_loop : NULL;
+}
+
+struct wl_display *wm_bridge_display(WlrBridge *bridge) {
+	return bridge != NULL ? bridge->display : NULL;
+}
+
+WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
+	wm_bridge_install_log();
+	WlrBridge *bridge = calloc(1, sizeof(*bridge));
+	if (bridge == NULL) {
+		return NULL;
+	}
+	bridge->display = wl_display_create();
+	if (bridge->display == NULL) {
+		free(bridge);
+		return NULL;
+	}
+	bridge->event_loop = wl_display_get_event_loop(bridge->display);
+	if (bridge->event_loop == NULL) {
+		wl_display_destroy(bridge->display);
+		free(bridge);
+		return NULL;
+	}
+	bridge->event_fn = fn;
+	bridge->userdata = userdata;
+	return bridge;
+}
+
+void wlr_bridge_destroy(WlrBridge *bridge) {
+	if (bridge == NULL) {
+		return;
+	}
+	if (bridge->display != NULL) {
+		wl_display_destroy(bridge->display);
+	}
+	free(bridge);
+}
 
 void wm_id_table_init(WmIdTable *table) {
 	if (table == NULL) {
