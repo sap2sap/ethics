@@ -41,13 +41,16 @@ PKGS := wlroots-0.20 wayland-server xkbcommon pixman-1 egl glesv2 $(WLR_OPTIONAL
 PKG_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(PKGS))
 PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
 
+TOML_CPPFLAGS := -isystem third_party
+TOML_LIBS :=
+
 WARN_FLAGS := -Wall -Wextra -Wpedantic
 DEP_FLAGS := -MMD -MP
 CPPFLAGS := -Iinclude -I$(BUILD_DIR)/generated $(PKG_CFLAGS)
 CFLAGS := -std=c11 $(WARN_FLAGS) $(DEP_FLAGS) -DWLR_USE_UNSTABLE $(MOD_DEFINES) $(SAN_FLAGS)
-CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(MOD_DEFINES) $(SAN_FLAGS)
+CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(MOD_DEFINES) $(SAN_FLAGS) $(TOML_CPPFLAGS)
 LDFLAGS := $(SAN_FLAGS)
-LDLIBS := $(PKG_LIBS)
+LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 
 CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp
 INPUT_CPP_SOURCES ?=
