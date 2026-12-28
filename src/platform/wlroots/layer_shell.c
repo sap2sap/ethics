@@ -163,6 +163,26 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_layer_surface) {
 		wm_bridge_handle_layer_destroy);
 }
 
+bool wlr_bridge_layer_configure(WlrBridge *bridge, uint64_t surface_id,
+		uint32_t width, uint32_t height) {
+	if (bridge == NULL || surface_id == 0 || width == 0 || height == 0) {
+		return false;
+	}
+	WmBridgeLayer *entry = NULL;
+	wl_list_for_each(entry, &bridge->layers, link) {
+		if (entry->surface_id == surface_id &&
+				entry->layer_surface != NULL) {
+			if (!entry->layer_surface->initialized) {
+				return false;
+			}
+			wlr_layer_surface_v1_configure(entry->layer_surface,
+				width, height);
+			return true;
+		}
+	}
+	return false;
+}
+
 bool wlr_bridge_layer_get_info(WlrBridge *bridge, uint64_t surface_id,
 		WmLayerInfo *info) {
 	if (bridge == NULL || info == NULL || surface_id == 0) {

@@ -103,6 +103,7 @@ bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *
 bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id, WmSurfaceInfo *info);
 bool wlr_bridge_toplevel_get_info(WlrBridge *bridge, uint64_t toplevel_id, WmToplevelInfo *info);
 bool wlr_bridge_layer_get_info(WlrBridge *bridge, uint64_t surface_id, WmLayerInfo *info);
+bool wlr_bridge_layer_configure(WlrBridge *bridge, uint64_t surface_id, uint32_t width, uint32_t height);
 bool wlr_bridge_output_schedule_frame(WlrBridge *bridge, WmOutputId id);
 bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id, float scale);
 bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t transform);
