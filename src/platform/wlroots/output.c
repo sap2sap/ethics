@@ -369,21 +369,31 @@ bool wlr_bridge_output_schedule_frame(WlrBridge *bridge, WmOutputId id) {
 		wm_bridge_output_frame_interval_ms(state->output));
 }
 
-static WmBridgeOutput *wm_bridge_output_lookup(WlrBridge *bridge,
-		WmOutputId id, const char *what) {
+WmBridgeOutput *wm_bridge_output_from_id(WlrBridge *bridge, WmOutputId id) {
 	if (bridge == NULL) {
 		return NULL;
 	}
 	void *value = NULL;
 	if (!wm_id_table_validate(&bridge->output_ids, id, &value) ||
 			value == NULL) {
-		wm_log_c(WM_LOG_C_WARN, "output",
-			"ignoring %s request for unknown output %" PRIu64, what, id);
 		return NULL;
 	}
 	WmBridgeOutput *state = value;
 	if (state->output == NULL) {
 		return NULL;
+	}
+	return state;
+}
+
+static WmBridgeOutput *wm_bridge_output_lookup(WlrBridge *bridge,
+		WmOutputId id, const char *what) {
+	if (bridge == NULL) {
+		return NULL;
+	}
+	WmBridgeOutput *state = wm_bridge_output_from_id(bridge, id);
+	if (state == NULL) {
+		wm_log_c(WM_LOG_C_WARN, "output",
+			"ignoring %s request for unknown output %" PRIu64, what, id);
 	}
 	return state;
 }

@@ -228,6 +228,8 @@ void wm_bridge_backend_finish(WlrBridge *bridge);
 
 bool wm_bridge_output_init(WlrBridge *bridge);
 void wm_bridge_output_finish(WlrBridge *bridge);
+struct WmBridgeOutput *wm_bridge_output_from_id(WlrBridge *bridge,
+	WmOutputId id);
 
 bool wm_bridge_renderer_init(WlrBridge *bridge);
 void wm_bridge_renderer_finish(WlrBridge *bridge);
