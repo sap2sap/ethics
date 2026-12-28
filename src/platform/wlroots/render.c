@@ -3,12 +3,15 @@
 #include "bridge_internal.h"
 
 #include <inttypes.h>
+#include <stdlib.h>
 
 #include <wlr/render/egl.h>
 #include <wlr/render/gles2.h>
 #include <wlr/render/swapchain.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
 
 #include "wm/util/log_c.h"
@@ -66,6 +69,88 @@ static void wm_render_egl_restore(const WmRenderPrevEgl *prev,
 	}
 }
 
+static bool wm_render_collect_views(WlrBridge *bridge,
+		WmTextureView **out_views, struct wlr_buffer ***out_locks,
+		size_t *out_count) {
+	*out_views = NULL;
+	*out_locks = NULL;
+	*out_count = 0;
+	int capacity_value = wl_list_length(&bridge->surfaces);
+	if (capacity_value <= 0) {
+		return true;
+	}
+	size_t capacity = (size_t)capacity_value;
+	WmTextureView *views = calloc(capacity, sizeof(*views));
+	struct wlr_buffer **locks = calloc(capacity, sizeof(*locks));
+	if (views == NULL || locks == NULL) {
+		free(views);
+		free(locks);
+		return false;
+	}
+	size_t count = 0;
+	WmBridgeSurface *entry = NULL;
+	wl_list_for_each(entry, &bridge->surfaces, link) {
+		if (count >= capacity) {
+			break;
+		}
+		struct wlr_surface *surface =
+			entry != NULL ? entry->surface : NULL;
+		if (surface == NULL || surface->buffer == NULL) {
+			continue;
+		}
+		struct wlr_texture *texture = wlr_surface_get_texture(surface);
+		if (texture == NULL || !wlr_texture_is_gles2(texture)) {
+			continue;
+		}
+		struct wlr_gles2_texture_attribs attribs = {0};
+		wlr_gles2_texture_get_attribs(texture, &attribs);
+		struct wlr_buffer *locked =
+			wlr_buffer_lock(&surface->buffer->base);
+		if (locked == NULL) {
+			continue;
+		}
+		WmTextureView view = {0};
+		view.surface_id = entry->id;
+		view.name = (uint32_t)attribs.tex;
+		view.target = (uint32_t)attribs.target;
+		view.has_alpha = attribs.has_alpha;
+		view.scale = surface->current.scale > 0
+			? surface->current.scale : 1;
+		view.transform = (uint32_t)surface->current.transform;
+		view.width = surface->current.width > 0
+			? (uint32_t)surface->current.width : texture->width;
+		view.height = surface->current.height > 0
+			? (uint32_t)surface->current.height : texture->height;
+		view.src_x = 0.0f;
+		view.src_y = 0.0f;
+		view.src_w = (float)texture->width;
+		view.src_h = (float)texture->height;
+		views[count] = view;
+		locks[count] = locked;
+		count++;
+	}
+	if (count == 0) {
+		free(views);
+		free(locks);
+		return true;
+	}
+	*out_views = views;
+	*out_locks = locks;
+	*out_count = count;
+	return true;
+}
+
+static void wm_render_release_views(WmTextureView *views,
+		struct wlr_buffer **locks, size_t count) {
+	for (size_t i = 0; i < count; i++) {
+		if (locks[i] != NULL) {
+			wlr_buffer_unlock(locks[i]);
+		}
+	}
+	free(locks);
+	free(views);
+}
+
 bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 		WmDrawFrameFn draw, void *userdata) {
 	if (bridge == NULL || bridge->renderer == NULL || draw == NULL) {
@@ -99,6 +184,9 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 	bool ok = false;
 	WmRenderPrevEgl prev = {0};
 	EGLDisplay active_display = EGL_NO_DISPLAY;
+	WmTextureView *views = NULL;
+	struct wlr_buffer **view_locks = NULL;
+	size_t view_count = 0;
 	GLuint fbo = wlr_gles2_renderer_get_buffer_fbo(bridge->renderer, buffer);
 	if (fbo == 0) {
 		wm_log_c(WM_LOG_C_TRACE, "render",
@@ -108,6 +196,13 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 	if (!wm_render_egl_make_current(bridge, &active_display, &prev)) {
 		goto out;
 	}
+	if (!wm_render_collect_views(bridge, &views, &view_locks,
+			&view_count)) {
+		wm_log_c(WM_LOG_C_ERROR, "render",
+			"failed to allocate texture views for frame");
+		wm_render_egl_restore(&prev, active_display);
+		goto out;
+	}
 
 	WmFrameTarget target = {
 		.output = output_id,
@@ -115,7 +210,7 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 		.width = (uint32_t)swapchain->width,
 		.height = (uint32_t)swapchain->height,
 	};
-	bool drawn = draw(userdata, &target, NULL, 0);
+	bool drawn = draw(userdata, &target, views, view_count);
 	if (drawn) {
 		glFlush();
 	}
@@ -148,6 +243,7 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 	ok = committed;
 
 out:
+	wm_render_release_views(views, view_locks, view_count);
 	wlr_buffer_unlock(buffer);
 	return ok;
 }
