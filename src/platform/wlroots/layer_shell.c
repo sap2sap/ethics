@@ -5,11 +5,27 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_xdg_shell.h>
 
 #include "wm/util/log_c.h"
 
 #define WM_LAYER_SHELL_VERSION 5u
 #define WM_LAYER_SURFACE_FALLBACK_SIZE 1u
+
+typedef struct WmBridgeLayerPopupHook {
+	wl_notify_func_t original_notify;
+} WmBridgeLayerPopupHook;
+
+typedef struct WmBridgeLayerExt {
+	WmBridgeLayer base;
+	struct wl_listener new_popup;
+	struct wl_listener output_destroy;
+} WmBridgeLayerExt;
+
+static WmBridgeLayerExt *wm_bridge_layer_ext(WmBridgeLayer *entry) {
+	return (WmBridgeLayerExt *)((char *)entry -
+		offsetof(WmBridgeLayerExt, base));
+}
 
 static struct wlr_output *wm_bridge_layer_first_output(WlrBridge *bridge) {
 	if (bridge == NULL) {
@@ -28,6 +44,7 @@ static void wm_bridge_layer_free(WmBridgeLayer *entry) {
 	if (entry == NULL) {
 		return;
 	}
+	WmBridgeLayerExt *ext = wm_bridge_layer_ext(entry);
 	if (entry->map.link.next != NULL) {
 		WM_LISTENER_DETACH(&entry->map);
 	}
@@ -40,9 +57,15 @@ static void wm_bridge_layer_free(WmBridgeLayer *entry) {
 	if (entry->destroy.link.next != NULL) {
 		WM_LISTENER_DETACH(&entry->destroy);
 	}
+	if (ext->new_popup.link.next != NULL) {
+		WM_LISTENER_DETACH(&ext->new_popup);
+	}
+	if (ext->output_destroy.link.next != NULL) {
+		WM_LISTENER_DETACH(&ext->output_destroy);
+	}
 	wl_list_remove(&entry->link);
 	wl_list_init(&entry->link);
-	free(entry);
+	free(ext);
 }
 
 static void wm_bridge_layer_emit_surface_event(WmBridgeLayer *entry,
@@ -118,6 +141,49 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_layer_destroy) {
 	wm_bridge_layer_free(entry);
 }
 
+WM_LISTENER_CALLBACK(wm_bridge_handle_layer_new_popup) {
+	WmBridgeLayerExt *ext = wl_container_of(listener, ext, new_popup);
+	WlrBridge *bridge = ext->base.bridge;
+	if (bridge == NULL || bridge->layer_shell == NULL ||
+			bridge->layer_shell->data == NULL) {
+		return;
+	}
+	WmBridgeLayerPopupHook *hook = bridge->layer_shell->data;
+	if (hook->original_notify == NULL) {
+		return;
+	}
+	hook->original_notify(&bridge->new_popup, data);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_layer_output_destroy) {
+	(void)data;
+	WmBridgeLayerExt *ext = wl_container_of(listener, ext,
+		output_destroy);
+	if (ext == NULL || ext->base.bridge == NULL ||
+			ext->base.layer_surface == NULL) {
+		return;
+	}
+	struct wlr_layer_surface_v1 *layer_surface = ext->base.layer_surface;
+	wlr_layer_surface_v1_destroy(layer_surface);
+}
+
+WM_LISTENER_CALLBACK(wm_bridge_handle_xdg_new_popup_filter) {
+	struct wlr_xdg_popup *popup = data;
+	if (popup != NULL && popup->parent == NULL) {
+		return;
+	}
+	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_popup);
+	if (bridge == NULL || bridge->layer_shell == NULL ||
+			bridge->layer_shell->data == NULL) {
+		return;
+	}
+	WmBridgeLayerPopupHook *hook = bridge->layer_shell->data;
+	if (hook->original_notify == NULL) {
+		return;
+	}
+	hook->original_notify(listener, data);
+}
+
 WM_LISTENER_CALLBACK(wm_bridge_handle_new_layer_surface) {
 	WlrBridge *bridge = WM_LISTENER_CONTAINER(listener, new_layer_surface);
 	struct wlr_layer_surface_v1 *layer_surface = data;
@@ -142,12 +208,13 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_layer_surface) {
 			"new layer surface has no registered surface id");
 		return;
 	}
-	WmBridgeLayer *entry = calloc(1, sizeof(*entry));
-	if (entry == NULL) {
+	WmBridgeLayerExt *ext = calloc(1, sizeof(*ext));
+	if (ext == NULL) {
 		wm_log_c(WM_LOG_C_ERROR, "layer_shell",
 			"failed to allocate layer surface entry");
 		return;
 	}
+	WmBridgeLayer *entry = &ext->base;
 	entry->bridge = bridge;
 	entry->layer_surface = layer_surface;
 	entry->surface = surface;
@@ -161,6 +228,13 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_layer_surface) {
 		wm_bridge_handle_layer_commit);
 	WM_LISTENER_ATTACH(&entry->destroy, &layer_surface->events.destroy,
 		wm_bridge_handle_layer_destroy);
+	WM_LISTENER_ATTACH(&ext->new_popup, &layer_surface->events.new_popup,
+		wm_bridge_handle_layer_new_popup);
+	if (layer_surface->output != NULL) {
+		WM_LISTENER_ATTACH(&ext->output_destroy,
+			&layer_surface->output->events.destroy,
+			wm_bridge_handle_layer_output_destroy);
+	}
 }
 
 bool wlr_bridge_layer_configure(WlrBridge *bridge, uint64_t surface_id,
@@ -232,12 +306,27 @@ bool wm_bridge_layer_shell_init(WlrBridge *bridge) {
 		return false;
 	}
 	wl_list_init(&bridge->layers);
+	WmBridgeLayerPopupHook *hook = calloc(1, sizeof(*hook));
+	if (hook == NULL) {
+		wm_log_c(WM_LOG_C_ERROR, "layer_shell",
+			"failed to allocate popup hook");
+		return false;
+	}
+	hook->original_notify = bridge->new_popup.notify;
 	struct wlr_layer_shell_v1 *layer_shell =
 		wlr_layer_shell_v1_create(bridge->display, WM_LAYER_SHELL_VERSION);
 	if (layer_shell == NULL) {
+		free(hook);
 		wm_log_c(WM_LOG_C_ERROR, "layer_shell",
 			"failed to create layer shell global");
 		return false;
+	}
+	if (hook->original_notify != NULL) {
+		layer_shell->data = hook;
+		bridge->new_popup.notify =
+			wm_bridge_handle_xdg_new_popup_filter;
+	} else {
+		free(hook);
 	}
 	bridge->layer_shell = layer_shell;
 	WM_LISTENER_ATTACH(&bridge->new_layer_surface,
@@ -261,5 +350,17 @@ void wm_bridge_layer_shell_finish(WlrBridge *bridge) {
 		}
 	}
 	wl_list_init(&bridge->layers);
+	if (bridge->layer_shell != NULL) {
+		WmBridgeLayerPopupHook *hook = bridge->layer_shell->data;
+		if (hook != NULL) {
+			if (bridge->new_popup.notify ==
+					wm_bridge_handle_xdg_new_popup_filter) {
+				bridge->new_popup.notify =
+					hook->original_notify;
+			}
+			bridge->layer_shell->data = NULL;
+			free(hook);
+		}
+	}
 	bridge->layer_shell = NULL;
 }
