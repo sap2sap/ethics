@@ -1,6 +1,7 @@
 #include "bridge_internal.h"
 
 #include <stdlib.h>
+#include <time.h>
 
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_compositor.h>
@@ -193,5 +194,19 @@ bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id,
 		result.y = subsurface->current.y;
 	}
 	*info = result;
+	return true;
+}
+
+bool wlr_bridge_surface_frame_done(WlrBridge *bridge, uint64_t surface_id,
+		const struct timespec *when) {
+	if (bridge == NULL || surface_id == 0 || when == NULL) {
+		return false;
+	}
+	struct wlr_surface *surface =
+		wm_bridge_surface_from_id(bridge, surface_id);
+	if (surface == NULL) {
+		return false;
+	}
+	wlr_surface_send_frame_done(surface, when);
 	return true;
 }

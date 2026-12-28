@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -101,6 +102,7 @@ bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
 bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *info);
 bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id, WmSurfaceInfo *info);
+bool wlr_bridge_surface_frame_done(WlrBridge *bridge, uint64_t surface_id, const struct timespec *when);
 bool wlr_bridge_toplevel_get_info(WlrBridge *bridge, uint64_t toplevel_id, WmToplevelInfo *info);
 bool wlr_bridge_layer_get_info(WlrBridge *bridge, uint64_t surface_id, WmLayerInfo *info);
 bool wlr_bridge_layer_configure(WlrBridge *bridge, uint64_t surface_id, uint32_t width, uint32_t height);
