@@ -13,6 +13,8 @@
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_xdg_shell.h>
 
 #include "wm/util/log_c.h"
 
@@ -69,9 +71,119 @@ static void wm_render_egl_restore(const WmRenderPrevEgl *prev,
 	}
 }
 
+typedef struct WmRenderCollector {
+	WlrBridge *bridge;
+	WmTextureView *views;
+	struct wlr_buffer **locks;
+	size_t capacity;
+	size_t count;
+} WmRenderCollector;
+
+static struct wlr_surface *wm_render_surface_parent(
+		struct wlr_surface *surface) {
+	if (surface == NULL) {
+		return NULL;
+	}
+	struct wlr_subsurface *subsurface =
+		wlr_subsurface_try_from_wlr_surface(surface);
+	if (subsurface != NULL) {
+		return subsurface->parent;
+	}
+	struct wlr_xdg_surface *xdg_surface =
+		wlr_xdg_surface_try_from_wlr_surface(surface);
+	if (xdg_surface != NULL &&
+			xdg_surface->role == WLR_XDG_SURFACE_ROLE_POPUP &&
+			xdg_surface->popup != NULL) {
+		return xdg_surface->popup->parent;
+	}
+	return NULL;
+}
+
+static bool wm_render_surface_visible(struct wlr_surface *surface) {
+	struct wlr_surface *current = surface;
+	while (current != NULL) {
+		if (!current->mapped) {
+			return false;
+		}
+		current = wm_render_surface_parent(current);
+	}
+	return surface != NULL;
+}
+
+static bool wm_render_collector_has(const WmRenderCollector *collector,
+		uint64_t surface_id) {
+	if (collector == NULL) {
+		return false;
+	}
+	for (size_t i = 0; i < collector->count; i++) {
+		if (collector->views[i].surface_id == surface_id) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void wm_render_collect_surface(struct wlr_surface *surface,
+		int sx, int sy, void *data) {
+	(void)sx;
+	(void)sy;
+	WmRenderCollector *collector = data;
+	if (collector == NULL || collector->bridge == NULL || surface == NULL) {
+		return;
+	}
+	if (collector->count >= collector->capacity) {
+		return;
+	}
+	if (surface->buffer == NULL || !wm_render_surface_visible(surface)) {
+		return;
+	}
+	uint64_t surface_id = wm_bridge_surface_id_for(collector->bridge, surface);
+	if (surface_id == 0 || wm_render_collector_has(collector, surface_id)) {
+		return;
+	}
+	struct wlr_texture *texture = wlr_surface_get_texture(surface);
+	if (texture == NULL || !wlr_texture_is_gles2(texture)) {
+		return;
+	}
+	struct wlr_gles2_texture_attribs attribs = {0};
+	wlr_gles2_texture_get_attribs(texture, &attribs);
+	struct wlr_buffer *locked = wlr_buffer_lock(&surface->buffer->base);
+	if (locked == NULL) {
+		return;
+	}
+	WmTextureView view = {0};
+	view.surface_id = surface_id;
+	view.name = (uint32_t)attribs.tex;
+	view.target = (uint32_t)attribs.target;
+	view.has_alpha = attribs.has_alpha;
+	view.scale = surface->current.scale > 0
+		? surface->current.scale : 1;
+	view.transform = (uint32_t)surface->current.transform;
+	view.width = surface->current.width > 0
+		? (uint32_t)surface->current.width : texture->width;
+	view.height = surface->current.height > 0
+		? (uint32_t)surface->current.height : texture->height;
+	struct wlr_fbox source_box = {0};
+	wlr_surface_get_buffer_source_box(surface, &source_box);
+	if (source_box.width > 0.0 && source_box.height > 0.0) {
+		view.src_x = (float)source_box.x;
+		view.src_y = (float)source_box.y;
+		view.src_w = (float)source_box.width;
+		view.src_h = (float)source_box.height;
+	} else {
+		view.src_x = 0.0f;
+		view.src_y = 0.0f;
+		view.src_w = (float)texture->width;
+		view.src_h = (float)texture->height;
+	}
+	collector->views[collector->count] = view;
+	collector->locks[collector->count] = locked;
+	collector->count++;
+}
+
 static bool wm_render_collect_views(WlrBridge *bridge,
-		WmTextureView **out_views, struct wlr_buffer ***out_locks,
-		size_t *out_count) {
+		struct wlr_output *output, WmTextureView **out_views,
+		struct wlr_buffer ***out_locks, size_t *out_count) {
 	*out_views = NULL;
 	*out_locks = NULL;
 	*out_count = 0;
@@ -80,72 +192,44 @@ static bool wm_render_collect_views(WlrBridge *bridge,
 		return true;
 	}
 	size_t capacity = (size_t)capacity_value;
-	WmTextureView *views = calloc(capacity, sizeof(*views));
-	struct wlr_buffer **locks = calloc(capacity, sizeof(*locks));
-	if (views == NULL || locks == NULL) {
-		free(views);
-		free(locks);
+	WmRenderCollector collector = {
+		.bridge = bridge,
+		.views = calloc(capacity, sizeof(*collector.views)),
+		.locks = calloc(capacity, sizeof(*collector.locks)),
+		.capacity = capacity,
+		.count = 0,
+	};
+	if (collector.views == NULL || collector.locks == NULL) {
+		free(collector.views);
+		free(collector.locks);
 		return false;
 	}
-	size_t count = 0;
-	WmBridgeSurface *entry = NULL;
-	wl_list_for_each(entry, &bridge->surfaces, link) {
-		if (count >= capacity) {
-			break;
-		}
-		struct wlr_surface *surface =
-			entry != NULL ? entry->surface : NULL;
-		if (surface == NULL || surface->buffer == NULL) {
+
+	WmBridgeToplevel *toplevel_entry = NULL;
+	wl_list_for_each(toplevel_entry, &bridge->toplevels, link) {
+		struct wlr_surface *root = toplevel_entry->surface;
+		if (root == NULL || !root->mapped || toplevel_entry->toplevel == NULL ||
+				toplevel_entry->toplevel->base == NULL ||
+				toplevel_entry->toplevel->base->role !=
+					WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
 			continue;
 		}
-		struct wlr_texture *texture = wlr_surface_get_texture(surface);
-		if (texture == NULL || !wlr_texture_is_gles2(texture)) {
-			continue;
-		}
-		struct wlr_gles2_texture_attribs attribs = {0};
-		wlr_gles2_texture_get_attribs(texture, &attribs);
-		struct wlr_buffer *locked =
-			wlr_buffer_lock(&surface->buffer->base);
-		if (locked == NULL) {
-			continue;
-		}
-		WmTextureView view = {0};
-		view.surface_id = entry->id;
-		view.name = (uint32_t)attribs.tex;
-		view.target = (uint32_t)attribs.target;
-		view.has_alpha = attribs.has_alpha;
-		view.scale = surface->current.scale > 0
-			? surface->current.scale : 1;
-		view.transform = (uint32_t)surface->current.transform;
-		view.width = surface->current.width > 0
-			? (uint32_t)surface->current.width : texture->width;
-		view.height = surface->current.height > 0
-			? (uint32_t)surface->current.height : texture->height;
-		struct wlr_fbox source_box = {0};
-		wlr_surface_get_buffer_source_box(surface, &source_box);
-		if (source_box.width > 0.0 && source_box.height > 0.0) {
-			view.src_x = (float)source_box.x;
-			view.src_y = (float)source_box.y;
-			view.src_w = (float)source_box.width;
-			view.src_h = (float)source_box.height;
-		} else {
-			view.src_x = 0.0f;
-			view.src_y = 0.0f;
-			view.src_w = (float)texture->width;
-			view.src_h = (float)texture->height;
-		}
-		views[count] = view;
-		locks[count] = locked;
-		count++;
+		wm_render_collect_surface(root, 0, 0, &collector);
+		wlr_xdg_surface_for_each_surface(toplevel_entry->toplevel->base,
+			wm_render_collect_surface, &collector);
 	}
-	if (count == 0) {
-		free(views);
-		free(locks);
+
+	wm_bridge_layer_visit_surfaces(bridge, output,
+		wm_render_collect_surface, &collector);
+
+	if (collector.count == 0) {
+		free(collector.views);
+		free(collector.locks);
 		return true;
 	}
-	*out_views = views;
-	*out_locks = locks;
-	*out_count = count;
+	*out_views = collector.views;
+	*out_locks = collector.locks;
+	*out_count = collector.count;
 	return true;
 }
 
@@ -205,7 +289,7 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 	if (!wm_render_egl_make_current(bridge, &active_display, &prev)) {
 		goto out;
 	}
-	if (!wm_render_collect_views(bridge, &views, &view_locks,
+	if (!wm_render_collect_views(bridge, state->output, &views, &view_locks,
 			&view_count)) {
 		wm_log_c(WM_LOG_C_ERROR, "render",
 			"failed to allocate texture views for frame");

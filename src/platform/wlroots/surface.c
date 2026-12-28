@@ -192,6 +192,31 @@ bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id,
 	if (subsurface != NULL) {
 		result.x = subsurface->current.x;
 		result.y = subsurface->current.y;
+	} else {
+		struct wlr_xdg_surface *xdg_surface =
+			wlr_xdg_surface_try_from_wlr_surface(surface);
+		if (xdg_surface != NULL &&
+				xdg_surface->role == WLR_XDG_SURFACE_ROLE_POPUP) {
+			struct wlr_xdg_popup *popup = xdg_surface->popup;
+			if (popup != NULL && popup->parent != NULL) {
+				struct wlr_xdg_surface *parent_xdg =
+					wlr_xdg_surface_try_from_wlr_surface(
+						popup->parent);
+				if (parent_xdg != NULL) {
+					double popup_x = 0.0;
+					double popup_y = 0.0;
+					wlr_xdg_popup_get_position(popup,
+						&popup_x, &popup_y);
+					result.x = (int32_t)popup_x;
+					result.y = (int32_t)popup_y;
+				} else {
+					result.x = popup->current.geometry.x -
+						xdg_surface->geometry.x;
+					result.y = popup->current.geometry.y -
+						xdg_surface->geometry.y;
+				}
+			}
+		}
 	}
 	*info = result;
 	return true;

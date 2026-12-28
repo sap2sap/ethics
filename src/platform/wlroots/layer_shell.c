@@ -237,6 +237,29 @@ WM_LISTENER_CALLBACK(wm_bridge_handle_new_layer_surface) {
 	}
 }
 
+void wm_bridge_layer_visit_surfaces(WlrBridge *bridge,
+		struct wlr_output *output, WmBridgeSurfaceVisitFn visit, void *data) {
+	if (bridge == NULL || visit == NULL) {
+		return;
+	}
+	WmBridgeLayer *entry = NULL;
+	wl_list_for_each(entry, &bridge->layers, link) {
+		struct wlr_surface *root = entry->surface;
+		if (root == NULL || !root->mapped ||
+				entry->layer_surface == NULL) {
+			continue;
+		}
+		struct wlr_output *layer_output =
+			entry->layer_surface->output;
+		if (layer_output != NULL && layer_output != output) {
+			continue;
+		}
+		visit(root, 0, 0, data);
+		wlr_layer_surface_v1_for_each_surface(entry->layer_surface,
+			visit, data);
+	}
+}
+
 bool wlr_bridge_layer_configure(WlrBridge *bridge, uint64_t surface_id,
 		uint32_t width, uint32_t height) {
 	if (bridge == NULL || surface_id == 0 || width == 0 || height == 0) {

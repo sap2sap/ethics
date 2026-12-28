@@ -256,6 +256,10 @@ struct wlr_xdg_popup *wm_bridge_xdg_popup_from_id(WlrBridge *bridge,
 
 bool wm_bridge_layer_shell_init(WlrBridge *bridge);
 void wm_bridge_layer_shell_finish(WlrBridge *bridge);
+typedef void (*WmBridgeSurfaceVisitFn)(struct wlr_surface *surface,
+	int sx, int sy, void *data);
+void wm_bridge_layer_visit_surfaces(WlrBridge *bridge,
+	struct wlr_output *output, WmBridgeSurfaceVisitFn visit, void *data);
 
 bool wm_bridge_cursor_init(WlrBridge *bridge);
 void wm_bridge_cursor_finish(WlrBridge *bridge);
