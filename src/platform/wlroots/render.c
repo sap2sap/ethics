@@ -2,6 +2,8 @@
 
 #include "bridge_internal.h"
 
+#include <inttypes.h>
+
 #include <wlr/render/egl.h>
 #include <wlr/render/gles2.h>
 #include <wlr/render/swapchain.h>
@@ -113,9 +115,37 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 		.width = (uint32_t)swapchain->width,
 		.height = (uint32_t)swapchain->height,
 	};
-	ok = draw(userdata, &target, NULL, 0);
+	bool drawn = draw(userdata, &target, NULL, 0);
+	if (drawn) {
+		glFlush();
+	}
 
 	wm_render_egl_restore(&prev, active_display);
+
+	if (!drawn) {
+		wm_log_c(WM_LOG_C_TRACE, "render",
+			"draw callback aborted frame for output %" PRIu64, output_id);
+		goto out;
+	}
+
+	pixman_region32_t damage;
+	pixman_region32_init_rect(&damage, 0, 0,
+		(unsigned int)swapchain->width,
+		(unsigned int)swapchain->height);
+	struct wlr_output_state pending;
+	wlr_output_state_init(&pending);
+	wlr_output_state_set_buffer(&pending, buffer);
+	wlr_output_state_set_damage(&pending, &damage);
+	pixman_region32_fini(&damage);
+
+	bool committed = wlr_output_commit_state(state->output, &pending);
+	wlr_output_state_finish(&pending);
+	if (!committed) {
+		wm_log_c(WM_LOG_C_TRACE, "render",
+			"failed to commit frame state for output %" PRIu64,
+			output_id);
+	}
+	ok = committed;
 
 out:
 	wlr_buffer_unlock(buffer);
