@@ -121,10 +121,19 @@ static bool wm_render_collect_views(WlrBridge *bridge,
 			? (uint32_t)surface->current.width : texture->width;
 		view.height = surface->current.height > 0
 			? (uint32_t)surface->current.height : texture->height;
-		view.src_x = 0.0f;
-		view.src_y = 0.0f;
-		view.src_w = (float)texture->width;
-		view.src_h = (float)texture->height;
+		struct wlr_fbox source_box = {0};
+		wlr_surface_get_buffer_source_box(surface, &source_box);
+		if (source_box.width > 0.0 && source_box.height > 0.0) {
+			view.src_x = (float)source_box.x;
+			view.src_y = (float)source_box.y;
+			view.src_w = (float)source_box.width;
+			view.src_h = (float)source_box.height;
+		} else {
+			view.src_x = 0.0f;
+			view.src_y = 0.0f;
+			view.src_w = (float)texture->width;
+			view.src_h = (float)texture->height;
+		}
 		views[count] = view;
 		locks[count] = locked;
 		count++;
