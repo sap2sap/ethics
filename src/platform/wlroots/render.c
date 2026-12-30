@@ -4,6 +4,7 @@
 
 #include <inttypes.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include <wlr/render/egl.h>
 #include <wlr/render/gles2.h>
@@ -379,6 +380,14 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 			state->slot_used[slot] = true;
 		}
 		state->frame_seq = next_frame;
+		struct timespec now = {0};
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		for (size_t i = 0; i < view_count; i++) {
+			if (views[i].surface_id != 0) {
+				wlr_bridge_surface_frame_done(bridge,
+					views[i].surface_id, &now);
+			}
+		}
 	}
 	ok = committed;
 
