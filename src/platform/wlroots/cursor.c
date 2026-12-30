@@ -5,8 +5,11 @@
 #include <string.h>
 
 #include <wayland-server-core.h>
+#include <wlr/render/gles2.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_seat.h>
@@ -304,4 +307,79 @@ bool wlr_bridge_cursor_warp(WlrBridge *bridge, double x, double y) {
 		return false;
 	}
 	return wlr_cursor_warp(bridge->cursor, NULL, x, y);
+}
+
+static int32_t wm_bridge_cursor_logical(double value, float scale) {
+	double scaled = value / (double)scale;
+	return scaled >= 0.0
+		? (int32_t)(scaled + 0.5)
+		: (int32_t)(scaled - 0.5);
+}
+
+bool wlr_bridge_output_cursor_view(WlrBridge *bridge, WmOutputId output_id,
+		WmCursorView *view) {
+	if (bridge == NULL || view == NULL) {
+		return false;
+	}
+	memset(view, 0, sizeof(*view));
+	WmBridgeOutput *state = wm_bridge_output_from_id(bridge, output_id);
+	if (state == NULL || state->output == NULL) {
+		return false;
+	}
+	struct wlr_output *output = state->output;
+	struct wlr_output_cursor *selected = NULL;
+	struct wlr_output_cursor *cursor = NULL;
+	wl_list_for_each(cursor, &output->cursors, link) {
+		if (cursor->enabled && cursor->visible &&
+				cursor->texture != NULL) {
+			selected = cursor;
+			break;
+		}
+	}
+	if (selected == NULL || selected->texture == NULL ||
+			!wlr_texture_is_gles2(selected->texture)) {
+		return false;
+	}
+	struct wlr_gles2_texture_attribs attribs = {0};
+	wlr_gles2_texture_get_attribs(selected->texture, &attribs);
+	float scale = output->scale > 0.0f ? output->scale : 1.0f;
+	WmTextureView *texture = &view->texture;
+	texture->surface_id = 0;
+	texture->name = (uint32_t)attribs.tex;
+	texture->target = (uint32_t)attribs.target;
+	texture->has_alpha = attribs.has_alpha;
+	texture->scale = (int32_t)(scale + 0.5f);
+	if (texture->scale < 1) {
+		texture->scale = 1;
+	}
+	texture->transform = (uint32_t)selected->transform;
+	if (selected->width > 0 && selected->height > 0) {
+		texture->width = (uint32_t)wm_bridge_cursor_logical(
+			(double)selected->width, scale);
+		texture->height = (uint32_t)wm_bridge_cursor_logical(
+			(double)selected->height, scale);
+	} else {
+		texture->width = (uint32_t)wm_bridge_cursor_logical(
+			(double)selected->texture->width, scale);
+		texture->height = (uint32_t)wm_bridge_cursor_logical(
+			(double)selected->texture->height, scale);
+	}
+	if (selected->src_box.width > 0.0 && selected->src_box.height > 0.0) {
+		texture->src_x = (float)selected->src_box.x;
+		texture->src_y = (float)selected->src_box.y;
+		texture->src_w = (float)selected->src_box.width;
+		texture->src_h = (float)selected->src_box.height;
+	} else {
+		texture->src_x = 0.0f;
+		texture->src_y = 0.0f;
+		texture->src_w = (float)selected->texture->width;
+		texture->src_h = (float)selected->texture->height;
+	}
+	view->x = wm_bridge_cursor_logical(selected->x, scale);
+	view->y = wm_bridge_cursor_logical(selected->y, scale);
+	view->hotspot_x = wm_bridge_cursor_logical(selected->hotspot_x, scale);
+	view->hotspot_y = wm_bridge_cursor_logical(selected->hotspot_y, scale);
+	view->software_fallback = output->hardware_cursor == NULL ||
+		output->hardware_cursor != selected;
+	return true;
 }

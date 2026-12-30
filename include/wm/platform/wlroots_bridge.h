@@ -16,6 +16,12 @@ typedef struct {
     uint32_t transform;
     bool has_alpha;
 } WmTextureView;
+typedef struct {
+    WmTextureView texture;
+    int32_t x, y;
+    int32_t hotspot_x, hotspot_y;
+    bool software_fallback;
+} WmCursorView;
 typedef struct { WmOutputId output; uint32_t fbo, width, height; } WmFrameTarget;
 typedef bool (*WmDrawFrameFn)(void*, const WmFrameTarget*, const WmTextureView*, size_t);
 typedef void (*WmEventFn)(void*, uint32_t, uint64_t, const void*);
@@ -112,6 +118,7 @@ bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t 
 bool wlr_bridge_output_set_mode(WlrBridge *bridge, WmOutputId id, uint32_t width, uint32_t height, uint32_t refresh_mhz);
 bool wlr_bridge_output_remove(WlrBridge *bridge, WmOutputId id);
 uint32_t wlr_bridge_output_buffer_age(WlrBridge *bridge, WmOutputId output_id);
+bool wlr_bridge_output_cursor_view(WlrBridge *bridge, WmOutputId output_id, WmCursorView *view);
 bool wlr_bridge_seat_pointer_enter(WlrBridge *bridge, uint64_t surface_id, double sx, double sy);
 bool wlr_bridge_seat_pointer_motion(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, double sx, double sy);
 bool wlr_bridge_seat_pointer_button(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, uint32_t button, bool pressed);
