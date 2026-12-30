@@ -169,10 +169,31 @@ static const char *wm_bridge_output_name(const struct wlr_output *output) {
 	return output != NULL && output->name != NULL ? output->name : "<unnamed>";
 }
 
+void wm_bridge_output_reset_buffer_age(WmBridgeOutput *state) {
+	if (state == NULL) {
+		return;
+	}
+	state->buffer_age = 0;
+	state->frame_seq = 0;
+	for (size_t i = 0; i < WLR_SWAPCHAIN_CAP; i++) {
+		state->slot_buffer[i] = NULL;
+		state->slot_last_used[i] = 0;
+		state->slot_used[i] = false;
+	}
+}
+
 static bool wm_bridge_output_configure_swapchain(WmBridgeOutput *state,
 		const struct wlr_output_state *pending) {
 	if (state == NULL || state->output == NULL) {
 		return false;
+	}
+	uintptr_t previous_addr = (uintptr_t)state->primary_swapchain;
+	uintptr_t previous_buffers[WLR_SWAPCHAIN_CAP] = {0};
+	if (state->primary_swapchain != NULL) {
+		for (size_t i = 0; i < WLR_SWAPCHAIN_CAP; i++) {
+			previous_buffers[i] =
+				(uintptr_t)state->primary_swapchain->slots[i].buffer;
+		}
 	}
 	if (!wlr_output_configure_primary_swapchain(state->output, pending,
 			&state->primary_swapchain)) {
@@ -181,6 +202,19 @@ static bool wm_bridge_output_configure_swapchain(WmBridgeOutput *state,
 			wm_bridge_output_name(state->output));
 		return false;
 	}
+	struct wlr_swapchain *current = state->primary_swapchain;
+	bool recreated = (uintptr_t)current != previous_addr;
+	if (!recreated && current != NULL) {
+		for (size_t i = 0; i < WLR_SWAPCHAIN_CAP; i++) {
+			if ((uintptr_t)current->slots[i].buffer != previous_buffers[i]) {
+				recreated = true;
+				break;
+			}
+		}
+	}
+	if (recreated) {
+		wm_bridge_output_reset_buffer_age(state);
+	}
 	wm_log_c(WM_LOG_C_DEBUG, "output",
 		"configured primary swapchain for %s",
 		wm_bridge_output_name(state->output));
@@ -188,7 +222,11 @@ static bool wm_bridge_output_configure_swapchain(WmBridgeOutput *state,
 }
 
 static void wm_bridge_output_destroy_swapchain(WmBridgeOutput *state) {
-	if (state == NULL || state->primary_swapchain == NULL) {
+	if (state == NULL) {
+		return;
+	}
+	wm_bridge_output_reset_buffer_age(state);
+	if (state->primary_swapchain == NULL) {
 		return;
 	}
 	wlr_swapchain_destroy(state->primary_swapchain);

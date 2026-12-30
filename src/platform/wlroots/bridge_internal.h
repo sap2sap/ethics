@@ -6,6 +6,7 @@
 #include "wm/platform/wlroots_bridge.h"
 
 #include <wayland-server-core.h>
+#include <wlr/render/swapchain.h>
 
 #define WM_LISTENER_CALLBACK(name) \
 	static void name(struct wl_listener *listener, void *data)
@@ -42,6 +43,7 @@ struct wlr_output;
 struct wlr_output_layout;
 struct wlr_xdg_output_manager_v1;
 struct wlr_swapchain;
+struct wlr_buffer;
 struct wlr_seat;
 struct wlr_input_device;
 struct xkb_context;
@@ -143,6 +145,11 @@ typedef struct WmBridgeOutput {
 	struct wlr_output *output;
 	struct wlr_swapchain *primary_swapchain;
 	uint64_t id;
+	uint32_t buffer_age;
+	uint32_t frame_seq;
+	struct wlr_buffer *slot_buffer[WLR_SWAPCHAIN_CAP];
+	uint32_t slot_last_used[WLR_SWAPCHAIN_CAP];
+	bool slot_used[WLR_SWAPCHAIN_CAP];
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
@@ -230,6 +237,7 @@ bool wm_bridge_output_init(WlrBridge *bridge);
 void wm_bridge_output_finish(WlrBridge *bridge);
 struct WmBridgeOutput *wm_bridge_output_from_id(WlrBridge *bridge,
 	WmOutputId id);
+void wm_bridge_output_reset_buffer_age(WmBridgeOutput *state);
 
 bool wm_bridge_renderer_init(WlrBridge *bridge);
 void wm_bridge_renderer_finish(WlrBridge *bridge);

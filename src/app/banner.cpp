@@ -50,7 +50,6 @@ void print_banner_head(const std::string& config_path, const std::vector<ConfigE
 void print_banner_info() {
     const BannerInfo& info = banner_state();
     std::fputs("---\n", stdout);
-    std::fprintf(stdout, "issues : %s\n", info.issues_url.c_str());
     std::fprintf(stdout, "bug report : %s\n", info.bug_report_url.c_str());
     std::fprintf(stdout, "repo : %s\n", info.repo_url.c_str());
     std::fprintf(stdout, "gpu : %s\n", info.gpu.c_str());

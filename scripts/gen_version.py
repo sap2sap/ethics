@@ -5,21 +5,18 @@ import sys
 DEFAULTS = {
     "version": os.environ.get("ETHICS_VERSION", "0.1.0-dev"),
     "repo_url": os.environ.get("ETHICS_REPO_URL", "https://github.com/sap2sap/ethics"),
-    "issues_url": os.environ.get("ETHICS_ISSUES_URL", "https://github.com/sap2sap/ethics/issues"),
     "bug_report_url": os.environ.get("ETHICS_BUG_REPORT_URL", "https://github.com/sap2sap/ethics/issues/new"),
 }
 
 FLAGS = {
     "--version": "version",
     "--repo-url": "repo_url",
-    "--issues-url": "issues_url",
     "--bug-report-url": "bug_report_url",
 }
 
 CONSTANTS = (
     ("kVersion", "version"),
     ("kRepoUrl", "repo_url"),
-    ("kIssuesUrl", "issues_url"),
     ("kBugReportUrl", "bug_report_url"),
 )
 
@@ -59,7 +56,7 @@ def parse_args(argv):
 
 def main(argv):
     if len(argv) < 2:
-        sys.stderr.write("usage: gen_version.py OUTPUT_HEADER [--version V] [--repo-url U] [--issues-url U] [--bug-report-url U]\n")
+        sys.stderr.write("usage: gen_version.py OUTPUT_HEADER [--version V] [--repo-url U] [--bug-report-url U]\n")
         return 2
     dst = argv[1]
     values, err = parse_args(argv[2:])

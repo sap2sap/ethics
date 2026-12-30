@@ -23,7 +23,6 @@ MODULES_MK := build/generated/modules.mk
 
 VERSION ?= 0.1.0-dev
 REPO_URL ?= https://github.com/sap2sap/ethics
-ISSUES_URL ?= https://github.com/sap2sap/ethics/issues
 BUG_REPORT_URL ?= https://github.com/sap2sap/ethics/issues/new
 VERSION_H := $(BUILD_DIR)/generated/version.hpp
 
@@ -256,7 +255,7 @@ $(MODULES_MK): $(MODULES_H) scripts/gen_modules_mk.py
 $(VERSION_H): scripts/gen_version.py Makefile
 	$(Q)mkdir -p $(@D)
 	ETHICS_VERSION='$(VERSION)' ETHICS_REPO_URL='$(REPO_URL)' \
-	ETHICS_ISSUES_URL='$(ISSUES_URL)' ETHICS_BUG_REPORT_URL='$(BUG_REPORT_URL)' \
+	ETHICS_BUG_REPORT_URL='$(BUG_REPORT_URL)' \
 	python3 scripts/gen_version.py $@
 
 $(OBJ_DIR)/%.c.o: %.c

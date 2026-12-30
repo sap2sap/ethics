@@ -111,6 +111,7 @@ bool wlr_bridge_output_set_scale(WlrBridge *bridge, WmOutputId id, float scale);
 bool wlr_bridge_output_set_transform(WlrBridge *bridge, WmOutputId id, uint32_t transform);
 bool wlr_bridge_output_set_mode(WlrBridge *bridge, WmOutputId id, uint32_t width, uint32_t height, uint32_t refresh_mhz);
 bool wlr_bridge_output_remove(WlrBridge *bridge, WmOutputId id);
+uint32_t wlr_bridge_output_buffer_age(WlrBridge *bridge, WmOutputId output_id);
 bool wlr_bridge_seat_pointer_enter(WlrBridge *bridge, uint64_t surface_id, double sx, double sy);
 bool wlr_bridge_seat_pointer_motion(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, double sx, double sy);
 bool wlr_bridge_seat_pointer_button(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, uint32_t button, bool pressed);

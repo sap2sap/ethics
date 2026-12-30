@@ -244,6 +244,28 @@ static void wm_render_release_views(WmTextureView *views,
 	free(views);
 }
 
+static int wm_render_swapchain_slot_index(struct wlr_swapchain *swapchain,
+		struct wlr_buffer *buffer) {
+	for (size_t i = 0; i < WLR_SWAPCHAIN_CAP; i++) {
+		if (swapchain->slots[i].buffer == buffer) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
+uint32_t wlr_bridge_output_buffer_age(WlrBridge *bridge,
+		WmOutputId output_id) {
+	if (bridge == NULL) {
+		return 0;
+	}
+	WmBridgeOutput *state = wm_bridge_output_from_id(bridge, output_id);
+	if (state == NULL) {
+		return 0;
+	}
+	return state->buffer_age;
+}
+
 bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 		WmDrawFrameFn draw, void *userdata) {
 	if (bridge == NULL || bridge->renderer == NULL || draw == NULL) {
@@ -255,24 +277,43 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 			"render frame requested for unknown output");
 		return false;
 	}
-	if (state->primary_swapchain == NULL &&
-			!wlr_output_configure_primary_swapchain(state->output, NULL,
+	if (state->primary_swapchain == NULL) {
+		if (!wlr_output_configure_primary_swapchain(state->output, NULL,
 				&state->primary_swapchain)) {
-		wm_log_c(WM_LOG_C_TRACE, "render",
-			"failed to configure primary swapchain for output");
-		return false;
+			wm_log_c(WM_LOG_C_TRACE, "render",
+				"failed to configure primary swapchain for output");
+			state->buffer_age = 0;
+			return false;
+		}
+		wm_bridge_output_reset_buffer_age(state);
 	}
 	struct wlr_swapchain *swapchain = state->primary_swapchain;
 	if (swapchain == NULL || swapchain->width <= 0 ||
 			swapchain->height <= 0) {
+		state->buffer_age = 0;
 		return false;
 	}
 
 	struct wlr_buffer *buffer = wlr_swapchain_acquire(swapchain);
 	if (buffer == NULL) {
 		wm_log_c(WM_LOG_C_TRACE, "render", "failed to acquire swapchain buffer");
+		state->buffer_age = 0;
 		return false;
 	}
+	int slot = wm_render_swapchain_slot_index(swapchain, buffer);
+	uint32_t next_frame = state->frame_seq + 1;
+	uint32_t age = 0;
+	if (slot >= 0) {
+		if (state->slot_buffer[slot] != buffer) {
+			state->slot_buffer[slot] = buffer;
+			state->slot_last_used[slot] = 0;
+			state->slot_used[slot] = false;
+		}
+		if (state->slot_used[slot]) {
+			age = next_frame - state->slot_last_used[slot];
+		}
+	}
+	state->buffer_age = age;
 
 	bool ok = false;
 	WmRenderPrevEgl prev = {0};
@@ -332,10 +373,19 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 		wm_log_c(WM_LOG_C_TRACE, "render",
 			"failed to commit frame state for output %" PRIu64,
 			output_id);
+	} else {
+		if (slot >= 0) {
+			state->slot_last_used[slot] = next_frame;
+			state->slot_used[slot] = true;
+		}
+		state->frame_seq = next_frame;
 	}
 	ok = committed;
 
 out:
+	if (!ok) {
+		state->buffer_age = 0;
+	}
 	wm_render_release_views(views, view_locks, view_count);
 	wlr_buffer_unlock(buffer);
 	return ok;
