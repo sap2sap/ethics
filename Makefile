@@ -25,6 +25,9 @@ VERSION ?= 0.1.0-dev
 REPO_URL ?= https://github.com/sap2sap/ethics
 BUG_REPORT_URL ?= https://github.com/sap2sap/ethics/issues/new
 VERSION_H := $(BUILD_DIR)/generated/version.hpp
+SHADER_SOURCES := shaders/common/quad.vert shaders/window/surface.frag \
+	shaders/window/surface_external.frag
+SHADERS_H := $(BUILD_DIR)/generated/shaders.hpp
 
 -include $(MODULES_MK)
 
@@ -176,7 +179,7 @@ PROBE_OUTPUTS_TARGET = $(if $(wildcard $(TEST_PROBE_OUTPUTS_SOURCE)),$(TEST_PROB
 FAKE_HOST_TARGET = $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_BIN),)
 
 .PHONY: all clean test
-all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(PROTOCOL_TARGETS) $(OBJECTS) $(BIN_TARGET) $(PROBE_TARGET) $(PROBE_OUTPUTS_TARGET) $(FAKE_HOST_TARGET)
+all: $(BUILD_DIR) $(MODULES_MK) $(VERSION_H) $(SHADERS_H) $(PROTOCOL_TARGETS) $(OBJECTS) $(BIN_TARGET) $(PROBE_TARGET) $(PROBE_OUTPUTS_TARGET) $(FAKE_HOST_TARGET)
 
 $(OBJECTS) $(TEST_OBJECTS): $(MODULES_H)
 
@@ -257,6 +260,12 @@ $(VERSION_H): scripts/gen_version.py Makefile
 	ETHICS_VERSION='$(VERSION)' ETHICS_REPO_URL='$(REPO_URL)' \
 	ETHICS_BUG_REPORT_URL='$(BUG_REPORT_URL)' \
 	python3 scripts/gen_version.py $@
+
+$(SHADERS_H): scripts/embed_shaders.py $(SHADER_SOURCES)
+	$(Q)mkdir -p $(@D)
+	$(Q)python3 scripts/embed_shaders.py $@ $(SHADER_SOURCES)
+
+$(OBJ_DIR)/src/render/shader_library.cpp.o: $(SHADERS_H)
 
 $(OBJ_DIR)/%.c.o: %.c
 	$(Q)mkdir -p $(@D)
