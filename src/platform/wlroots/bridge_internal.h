@@ -150,6 +150,7 @@ typedef struct WmBridgeOutput {
 	struct wlr_buffer *slot_buffer[WLR_SWAPCHAIN_CAP];
 	uint32_t slot_last_used[WLR_SWAPCHAIN_CAP];
 	bool slot_used[WLR_SWAPCHAIN_CAP];
+	bool fbo_status_logged;
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;

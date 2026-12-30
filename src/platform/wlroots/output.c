@@ -175,6 +175,7 @@ void wm_bridge_output_reset_buffer_age(WmBridgeOutput *state) {
 	}
 	state->buffer_age = 0;
 	state->frame_seq = 0;
+	state->fbo_status_logged = false;
 	for (size_t i = 0; i < WLR_SWAPCHAIN_CAP; i++) {
 		state->slot_buffer[i] = NULL;
 		state->slot_last_used[i] = 0;

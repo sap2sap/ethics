@@ -331,10 +331,32 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 	if (!wm_render_egl_make_current(bridge, &active_display, &prev)) {
 		goto out;
 	}
+	GLint previous_fbo = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	if (!state->fbo_status_logged) {
+		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		state->fbo_status_logged = true;
+		if (status != GL_FRAMEBUFFER_COMPLETE) {
+			wm_log_c(WM_LOG_C_ERROR, "render",
+				"FBO status incomplete for output %" PRIu64
+				": status=0x%x", output_id, (unsigned)status);
+			glBindFramebuffer(GL_FRAMEBUFFER,
+				(GLuint)previous_fbo);
+			wm_render_egl_restore(&prev, active_display);
+			goto out;
+		}
+		wm_log_c(WM_LOG_C_INFO, "render",
+			"FBO status complete for output %" PRIu64
+			" (%ux%u, status=0x%x)", output_id,
+			(unsigned)swapchain->width, (unsigned)swapchain->height,
+			(unsigned)status);
+	}
 	if (!wm_render_collect_views(bridge, state->output, &views, &view_locks,
 			&view_count)) {
 		wm_log_c(WM_LOG_C_ERROR, "render",
 			"failed to allocate texture views for frame");
+		glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_fbo);
 		wm_render_egl_restore(&prev, active_display);
 		goto out;
 	}
@@ -349,6 +371,13 @@ bool wlr_bridge_render_frame(WlrBridge *bridge, WmOutputId output_id,
 	if (drawn) {
 		glFlush();
 	}
+	GLenum gl_error = glGetError();
+	if (gl_error != GL_NO_ERROR) {
+		wm_log_c(WM_LOG_C_ERROR, "render",
+			"glGetError 0x%x after frame for output %" PRIu64,
+			(unsigned)gl_error, output_id);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_fbo);
 
 	wm_render_egl_restore(&prev, active_display);
 
