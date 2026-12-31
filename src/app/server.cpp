@@ -16,6 +16,10 @@ struct ServerState {
     WlrBridge* bridge = nullptr;
     bool stop_requested = false;
     wm::OutputRegistry outputs;
+    wm::WorkspacePool workspaces;
+    wm::ViewRegistry views;
+    wm::Seat seat;
+    wm::ActionContext action_ctx;
     wm::render::Renderer renderer;
     std::unordered_map<WmOutputId, wm::render::OutputTarget> output_targets;
 };
@@ -408,6 +412,12 @@ bool server_start(const ServerOptions& options) {
         }
     }
 
+    state->action_ctx.outputs = &state->outputs;
+    state->action_ctx.workspaces = &state->workspaces;
+    state->action_ctx.views = &state->views;
+    state->action_ctx.seat = &state->seat;
+    state->action_ctx.request_exit = []() { server_stop(); };
+
     g_server = state;
     if (!wlr_bridge_start(bridge)) {
         LOG_E("server", "failed to start bridge");
@@ -474,6 +484,21 @@ void server_shutdown() {
 
 bool server_active() {
     return g_server != nullptr && g_server->bridge != nullptr;
+}
+
+bool server_dispatch_action(const ParsedAction& action) {
+    if (!server_active() || action.action == Action::None) {
+        return false;
+    }
+    return dispatch_action(action.action, action.args, g_server->action_ctx);
+}
+
+bool server_dispatch_action_text(std::string_view text) {
+    ParsedAction action;
+    if (!parse_action(text, action)) {
+        return false;
+    }
+    return server_dispatch_action(action);
 }
 
 } // namespace wm
