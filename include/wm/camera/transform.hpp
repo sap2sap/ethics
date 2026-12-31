@@ -1,5 +1,6 @@
 #pragma once
 
+#include "wm/camera/camera.hpp"
 #include "wm/core/types.hpp"
 
 namespace wm {
@@ -32,5 +33,10 @@ Vec2 physical_to_screen_unrounded(const MOutput& m, Vec2 physical);
 bool screen_in_logical_bounds(const MOutput& m, Vec2 screen);
 Vec2 screen_to_physical_clamped(const MOutput& m, Vec2 screen);
 Vec2 physical_to_screen_clamped(const MOutput& m, Vec2 physical);
+
+Rect world_rect_to_screen(const CameraState& camera, Rect world);
+Rect screen_rect_to_world(const CameraState& camera, Rect screen);
+Rect screen_rect_to_physical_aabb(const MOutput& m, Rect screen);
+Rect world_rect_to_physical_aabb(const CameraState& camera, const MOutput& m, Rect world);
 
 } // namespace wm

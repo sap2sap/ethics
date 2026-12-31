@@ -1,6 +1,7 @@
 #include "wm/camera/transform.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace wm {
 
@@ -249,6 +250,69 @@ Vec2 physical_to_screen_clamped(const MOutput& m, Vec2 physical) {
     Vec2 out = physical_to_screen(m, c);
     return clamp_result(out, static_cast<double>(m.logical_width),
                         static_cast<double>(m.logical_height));
+}
+
+Rect world_rect_to_screen(const CameraState& camera, Rect world) {
+    if (world.empty()) {
+        return {};
+    }
+    return {
+        world.x * camera.zoom + camera.offset.x,
+        world.y * camera.zoom + camera.offset.y,
+        world.w * camera.zoom,
+        world.h * camera.zoom,
+    };
+}
+
+Rect screen_rect_to_world(const CameraState& camera, Rect screen) {
+    if (screen.empty() || camera.zoom == 0.0) {
+        return {};
+    }
+    return {
+        (screen.x - camera.offset.x) / camera.zoom,
+        (screen.y - camera.offset.y) / camera.zoom,
+        screen.w / camera.zoom,
+        screen.h / camera.zoom,
+    };
+}
+
+Rect screen_rect_to_physical_aabb(const MOutput& m, Rect screen) {
+    if (screen.empty() || !valid_output(m)) {
+        return {};
+    }
+    const Vec2 corners[4] = {
+        {screen.x, screen.y},
+        {screen.x + screen.w, screen.y},
+        {screen.x, screen.y + screen.h},
+        {screen.x + screen.w, screen.y + screen.h},
+    };
+    double min_x = std::numeric_limits<double>::infinity();
+    double min_y = std::numeric_limits<double>::infinity();
+    double max_x = -std::numeric_limits<double>::infinity();
+    double max_y = -std::numeric_limits<double>::infinity();
+    for (Vec2 c : corners) {
+        const Vec2 p = screen_to_physical_unrounded(m, c);
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+            return {};
+        }
+        min_x = std::fmin(min_x, p.x);
+        min_y = std::fmin(min_y, p.y);
+        max_x = std::fmax(max_x, p.x);
+        max_y = std::fmax(max_y, p.y);
+    }
+    const double x0 = std::floor(min_x);
+    const double y0 = std::floor(min_y);
+    const double x1 = std::ceil(max_x);
+    const double y1 = std::ceil(max_y);
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+
+Rect world_rect_to_physical_aabb(const CameraState& camera, const MOutput& m, Rect world) {
+    const Rect screen = world_rect_to_screen(camera, world);
+    if (screen.empty()) {
+        return {};
+    }
+    return screen_rect_to_physical_aabb(m, screen);
 }
 
 } // namespace wm
