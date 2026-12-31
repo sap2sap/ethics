@@ -21,6 +21,8 @@ struct Output {
     uint32_t transform = 0;
     OutputRect full_area;
     OutputRect usable_area;
+    uint32_t active_workspace = 0; // 1..10, 0 = none
+    bool focused = false;
 };
 
 struct OutputRegistry {
@@ -31,5 +33,11 @@ Output* output_registry_find(OutputRegistry& registry, WmOutputId id);
 const Output* output_registry_find(const OutputRegistry& registry, WmOutputId id);
 Output* output_registry_upsert(OutputRegistry& registry, const WmOutputInfo& info);
 bool output_registry_remove(OutputRegistry& registry, WmOutputId id);
+
+bool output_assign_workspace(OutputRegistry& outputs, WmOutputId output_id, uint32_t number);
+bool output_focus(OutputRegistry& outputs, WmOutputId output_id);
+WmOutputId output_focused(const OutputRegistry& outputs);
+uint32_t output_active_workspace(const OutputRegistry& outputs, WmOutputId output_id);
+WmOutputId workspace_output(const OutputRegistry& outputs, uint32_t number);
 
 } // namespace wm
