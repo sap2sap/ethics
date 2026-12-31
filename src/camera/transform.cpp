@@ -194,4 +194,61 @@ Vec2 physical_to_screen_unrounded(const MOutput& m, Vec2 physical) {
     return m.physical_to_screen.apply(physical);
 }
 
+static bool valid_output(const MOutput& m) {
+    return m.width != 0 && m.height != 0 && m.logical_width != 0 && m.logical_height != 0;
+}
+
+static bool clamp_point(Vec2 p, double w, double h, Vec2& out) {
+    if (std::isnan(p.x) || std::isnan(p.y)) {
+        return false;
+    }
+    out.x = std::fmin(std::fmax(p.x, 0.0), w);
+    out.y = std::fmin(std::fmax(p.y, 0.0), h);
+    return true;
+}
+
+static Vec2 clamp_result(Vec2 p, double w, double h) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+        return {0.0, 0.0};
+    }
+    return {std::fmin(std::fmax(p.x, 0.0), w),
+            std::fmin(std::fmax(p.y, 0.0), h)};
+}
+
+bool screen_in_logical_bounds(const MOutput& m, Vec2 screen) {
+    if (!valid_output(m)) {
+        return false;
+    }
+    if (std::isnan(screen.x) || std::isnan(screen.y)) {
+        return false;
+    }
+    return screen.x >= 0.0 && screen.y >= 0.0 &&
+           screen.x <= static_cast<double>(m.logical_width) &&
+           screen.y <= static_cast<double>(m.logical_height);
+}
+
+Vec2 screen_to_physical_clamped(const MOutput& m, Vec2 screen) {
+    Vec2 c{};
+    if (!valid_output(m) ||
+        !clamp_point(screen, static_cast<double>(m.logical_width),
+                     static_cast<double>(m.logical_height), c)) {
+        return {0.0, 0.0};
+    }
+    Vec2 out = screen_to_physical(m, c);
+    return clamp_result(out, static_cast<double>(m.width),
+                        static_cast<double>(m.height));
+}
+
+Vec2 physical_to_screen_clamped(const MOutput& m, Vec2 physical) {
+    Vec2 c{};
+    if (!valid_output(m) ||
+        !clamp_point(physical, static_cast<double>(m.width),
+                     static_cast<double>(m.height), c)) {
+        return {0.0, 0.0};
+    }
+    Vec2 out = physical_to_screen(m, c);
+    return clamp_result(out, static_cast<double>(m.logical_width),
+                        static_cast<double>(m.logical_height));
+}
+
 } // namespace wm

@@ -29,5 +29,8 @@ Vec2 screen_to_physical(const MOutput& m, Vec2 screen);
 Vec2 physical_to_screen(const MOutput& m, Vec2 physical);
 Vec2 screen_to_physical_unrounded(const MOutput& m, Vec2 screen);
 Vec2 physical_to_screen_unrounded(const MOutput& m, Vec2 physical);
+bool screen_in_logical_bounds(const MOutput& m, Vec2 screen);
+Vec2 screen_to_physical_clamped(const MOutput& m, Vec2 screen);
+Vec2 physical_to_screen_clamped(const MOutput& m, Vec2 physical);
 
 } // namespace wm
