@@ -149,6 +149,10 @@ WlrBridge *wlr_bridge_create(WmEventFn fn, void *userdata) {
 		wlr_bridge_destroy(bridge);
 		return NULL;
 	}
+	if (!wm_bridge_screencopy_init(bridge)) {
+		wlr_bridge_destroy(bridge);
+		return NULL;
+	}
 	if (!wm_bridge_cursor_init(bridge)) {
 		wlr_bridge_destroy(bridge);
 		return NULL;
@@ -338,6 +342,7 @@ void wlr_bridge_destroy(WlrBridge *bridge) {
 	bridge->event_fn = NULL;
 	bridge->userdata = NULL;
 
+	wm_bridge_screencopy_finish(bridge);
 	wm_bridge_layer_shell_finish(bridge);
 	wm_bridge_xdg_shell_finish(bridge);
 	wm_bridge_surface_finish(bridge);

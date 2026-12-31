@@ -63,6 +63,7 @@ struct wlr_layer_surface_v1;
 struct wlr_cursor;
 struct wlr_xcursor_manager;
 struct wlr_cursor_shape_manager_v1;
+struct wlr_screencopy_manager_v1;
 
 typedef struct WmIdTable {
 	void **values;
@@ -211,6 +212,7 @@ struct WlrBridge {
 	struct wlr_viewporter *viewporter;
 	struct wlr_fractional_scale_manager_v1 *fractional_scale_manager;
 	struct wlr_single_pixel_buffer_manager_v1 *single_pixel_buffer_manager;
+	struct wlr_screencopy_manager_v1 *screencopy_manager;
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;
 	struct wl_list layers;
@@ -269,6 +271,9 @@ typedef void (*WmBridgeSurfaceVisitFn)(struct wlr_surface *surface,
 	int sx, int sy, void *data);
 void wm_bridge_layer_visit_surfaces(WlrBridge *bridge,
 	struct wlr_output *output, WmBridgeSurfaceVisitFn visit, void *data);
+
+bool wm_bridge_screencopy_init(WlrBridge *bridge);
+void wm_bridge_screencopy_finish(WlrBridge *bridge);
 
 bool wm_bridge_cursor_init(WlrBridge *bridge);
 void wm_bridge_cursor_finish(WlrBridge *bridge);
