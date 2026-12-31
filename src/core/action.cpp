@@ -344,14 +344,25 @@ bool dispatch_action(Action action, const ActionArgs& args, ActionContext& ctx) 
         return true;
     }
     case Action::Maximize: {
-        if (!has_core(ctx) || !ctx.toggle_maximize) {
+        if (!has_core(ctx)) {
             return false;
         }
         const ViewId focused = ctx.seat->focused_view;
-        if (!focused.valid() || view_registry_find(*ctx.views, focused) == nullptr) {
+        if (!focused.valid()) {
             return false;
         }
-        return ctx.toggle_maximize(focused);
+        View* view = view_registry_find(*ctx.views, focused);
+        if (!view) {
+            return false;
+        }
+        if (!view->maximized) {
+            view->saved_target_box = view->target_box;
+            view->maximized = true;
+        } else {
+            view->target_box = view->saved_target_box;
+            view->maximized = false;
+        }
+        return true;
     }
     case Action::Close:
         if (!has_core(ctx) || !ctx.close_view) {

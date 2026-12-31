@@ -74,7 +74,6 @@ struct ActionContext {
     std::function<bool()> swap_split;
     std::function<bool(std::string_view)> set_layout;
     std::function<bool(std::string_view, std::string_view)> toggle_layout;
-    std::function<bool(ViewId)> toggle_maximize;
     std::function<bool(ZoomDir)> camera_zoom;
     std::function<bool(Direction)> camera_pan;
 };
