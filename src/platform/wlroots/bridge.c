@@ -396,11 +396,13 @@ static bool wm_id_table_grow(WmIdTable *table) {
 		}
 		new_capacity *= 2u;
 	}
-	if ((size_t)new_capacity > SIZE_MAX / sizeof(void *) ||
-			(size_t)new_capacity > SIZE_MAX / sizeof(uint32_t) ||
-			(size_t)new_capacity > SIZE_MAX / sizeof(bool)) {
+#if SIZE_MAX <= UINT32_MAX
+	if (new_capacity > SIZE_MAX / sizeof(void *) ||
+			new_capacity > SIZE_MAX / sizeof(uint32_t) ||
+			new_capacity > SIZE_MAX / sizeof(bool)) {
 		return false;
 	}
+#endif
 	void **new_values = calloc(new_capacity, sizeof(void *));
 	uint32_t *new_generations = calloc(new_capacity, sizeof(uint32_t));
 	bool *new_used = calloc(new_capacity, sizeof(bool));
