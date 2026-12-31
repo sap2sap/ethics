@@ -26,6 +26,7 @@ typedef struct { WmOutputId output; uint32_t fbo, width, height; } WmFrameTarget
 typedef bool (*WmDrawFrameFn)(void*, const WmFrameTarget*, const WmTextureView*, size_t);
 typedef void (*WmEventFn)(void*, uint32_t, uint64_t, const void*);
 typedef void (*WmPreDestroyFn)(void *userdata);
+typedef void (*WmGlTaskFn)(void *userdata);
 typedef enum {
     WM_EVENT_NONE = 0,
     WM_EVENT_OUTPUT_ADDED,
@@ -106,6 +107,7 @@ bool wlr_bridge_set_socket_name(WlrBridge *bridge, const char *name);
 void wlr_bridge_set_pre_destroy_hook(WlrBridge *bridge, WmPreDestroyFn fn, void *userdata);
 bool wlr_bridge_start(WlrBridge*);
 bool wlr_bridge_render_frame(WlrBridge*, WmOutputId, WmDrawFrameFn, void*);
+bool wlr_bridge_run_in_gl(WlrBridge *bridge, WmGlTaskFn fn, void *userdata);
 bool wlr_bridge_output_get_info(WlrBridge *bridge, WmOutputId id, WmOutputInfo *info);
 bool wlr_bridge_surface_info(WlrBridge *bridge, uint64_t surface_id, WmSurfaceInfo *info);
 bool wlr_bridge_surface_frame_done(WlrBridge *bridge, uint64_t surface_id, const struct timespec *when);

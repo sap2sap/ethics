@@ -2,10 +2,13 @@
 
 #include "wm/core/output.hpp"
 #include "wm/platform/wlroots_bridge.h"
+#include "wm/render/output_target.hpp"
+#include "wm/render/renderer.hpp"
 #include "wm/util/log.hpp"
 
 #include <cstdio>
 #include <new>
+#include <unordered_map>
 
 namespace {
 
@@ -13,18 +16,111 @@ struct ServerState {
     WlrBridge* bridge = nullptr;
     bool stop_requested = false;
     wm::OutputRegistry outputs;
+    wm::render::Renderer renderer;
+    std::unordered_map<WmOutputId, wm::render::OutputTarget> output_targets;
+};
+
+struct RendererInitTask {
+    wm::render::Renderer* renderer = nullptr;
+    bool ok = false;
 };
 
 ServerState* g_server = nullptr;
 
-void server_pre_destroy(void* userdata) {
-    ServerState* state = static_cast<ServerState*>(userdata);
-    if (state != nullptr) {
-        state->bridge = nullptr;
+void renderer_init_task(void* userdata) {
+    RendererInitTask* task = static_cast<RendererInitTask*>(userdata);
+    if (task == nullptr || task->renderer == nullptr) {
+        return;
     }
     try {
+        task->ok = wm::render::renderer_init(*task->renderer);
+    } catch (...) {
+        task->ok = false;
+    }
+}
+
+void renderer_shutdown_task(void* userdata) {
+    ServerState* state = static_cast<ServerState*>(userdata);
+    if (state == nullptr) {
+        return;
+    }
+    try {
+        wm::render::renderer_shutdown(state->renderer);
+    } catch (...) {
+    }
+}
+
+void server_pre_destroy(void* userdata) {
+    ServerState* state = static_cast<ServerState*>(userdata);
+    try {
+        if (state != nullptr) {
+            if (state->bridge != nullptr &&
+                !wlr_bridge_run_in_gl(state->bridge, renderer_shutdown_task,
+                                      state)) {
+                LOG_W("server", "pre-destroy: failed to run renderer shutdown in GL context");
+            }
+            state->bridge = nullptr;
+        }
         LOG_I("server", "pre-destroy hook: releasing c++ resources before bridge teardown");
     } catch (...) {
+        if (state != nullptr) {
+            state->bridge = nullptr;
+        }
+    }
+}
+
+void handle_output_frame(ServerState* state, WmOutputId id,
+                         const WmOutputEvent* event) {
+    if (state == nullptr || state->bridge == nullptr) {
+        return;
+    }
+    LOG_T("event", "output_frame id=%llu name=%s",
+          static_cast<unsigned long long>(id),
+          event != nullptr ? event->name : "<null>");
+
+    WmOutputInfo info{};
+    if (wlr_bridge_output_get_info(state->bridge, id, &info) &&
+        info.width != 0 && info.height != 0) {
+        const WmOutputId output = info.id != 0 ? info.id : id;
+        auto it = state->output_targets.find(id);
+        if (it == state->output_targets.end()) {
+            it = state->output_targets.emplace(id, wm::render::OutputTarget{})
+                     .first;
+        }
+        wm::render::OutputTarget& target = it->second;
+        if (!wm::render::output_target_matches(
+                target, output, info.width, info.height, info.scale,
+                info.transform)) {
+            wm::render::output_target_invalidate(target);
+            if (!wm::render::output_target_ensure(
+                    target, output, info.width, info.height, info.scale,
+                    info.transform)) {
+                LOG_T("render",
+                      "output target updated id=%llu %ux%u scale=%.2f transform=%u",
+                      static_cast<unsigned long long>(output),
+                      static_cast<unsigned int>(info.width),
+                      static_cast<unsigned int>(info.height), info.scale,
+                      static_cast<unsigned int>(info.transform));
+            }
+        }
+    } else {
+        LOG_T("event", "output_frame info unavailable id=%llu",
+              static_cast<unsigned long long>(id));
+        auto it = state->output_targets.find(id);
+        if (it != state->output_targets.end()) {
+            wm::render::output_target_invalidate(it->second);
+        }
+    }
+
+    if (!wlr_bridge_render_frame(state->bridge, id,
+                                 wm::render::renderer_draw_callback,
+                                 &state->renderer)) {
+        LOG_T("render", "output frame draw failed id=%llu",
+              static_cast<unsigned long long>(id));
+    }
+    if (!wlr_bridge_output_schedule_frame(state->bridge, id)) {
+        LOG_T("event", "output_frame schedule failed id=%llu",
+              static_cast<unsigned long long>(id));
     }
 }
 
@@ -90,17 +186,16 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
         dispatch_output_event("output_removed", id, payload);
         if (state != nullptr) {
             wm::output_registry_remove(state->outputs, id);
+            auto it = state->output_targets.find(id);
+            if (it != state->output_targets.end()) {
+                wm::render::output_target_invalidate(it->second);
+                state->output_targets.erase(it);
+            }
         }
         break;
     case WM_EVENT_OUTPUT_FRAME: {
         const auto* event = static_cast<const WmOutputEvent*>(payload);
-        LOG_T("event", "output_frame id=%llu name=%s", static_cast<unsigned long long>(id),
-              event != nullptr ? event->name : "<null>");
-        if (state != nullptr && state->bridge != nullptr &&
-            !wlr_bridge_output_schedule_frame(state->bridge, id)) {
-            LOG_T("event", "output_frame schedule failed id=%llu",
-                  static_cast<unsigned long long>(id));
-        }
+        handle_output_frame(state, id, event);
         break;
     }
     case WM_EVENT_SURFACE_MAP:
@@ -318,6 +413,18 @@ bool server_start(const ServerOptions& options) {
         LOG_E("server", "failed to start bridge");
         g_server = nullptr;
         wlr_bridge_destroy(bridge);
+        delete state;
+        return false;
+    }
+
+    RendererInitTask init_task;
+    init_task.renderer = &state->renderer;
+    if (!wlr_bridge_run_in_gl(bridge, renderer_init_task, &init_task) ||
+        !init_task.ok) {
+        LOG_E("server", "failed to initialize renderer");
+        g_server = nullptr;
+        wlr_bridge_destroy(bridge);
+        state->bridge = nullptr;
         delete state;
         return false;
     }

@@ -310,7 +310,17 @@ bool draw_items(Renderer& r, const WmFrameTarget& target,
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(tex_target, item.texture.name);
+        GLint previous_min_filter = GL_LINEAR;
+        GLint previous_mag_filter = GL_LINEAR;
+        glGetTexParameteriv(tex_target, GL_TEXTURE_MIN_FILTER,
+                            &previous_min_filter);
+        glGetTexParameteriv(tex_target, GL_TEXTURE_MAG_FILTER,
+                            &previous_mag_filter);
+        glTexParameteri(tex_target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(tex_target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         r.quad.draw(program.id());
+        glTexParameteri(tex_target, GL_TEXTURE_MIN_FILTER, previous_min_filter);
+        glTexParameteri(tex_target, GL_TEXTURE_MAG_FILTER, previous_mag_filter);
         ok = GL_CHECK("render");
     }
     return ok;

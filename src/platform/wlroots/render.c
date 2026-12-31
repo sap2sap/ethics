@@ -52,12 +52,12 @@ static bool wm_render_egl_make_current(WlrBridge *bridge,
 
 static void wm_render_egl_restore(const WmRenderPrevEgl *prev,
 		EGLDisplay active_display) {
-	EGLDisplay display = prev->display != EGL_NO_DISPLAY
-		? prev->display : active_display;
-	if (display == EGL_NO_DISPLAY) {
-		return;
-	}
 	if (prev->context == EGL_NO_CONTEXT) {
+		EGLDisplay display = prev->display != EGL_NO_DISPLAY
+			? prev->display : active_display;
+		if (display == EGL_NO_DISPLAY) {
+			return;
+		}
 		if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE,
 				EGL_NO_CONTEXT)) {
 			wm_log_c(WM_LOG_C_TRACE, "render",
@@ -65,11 +65,30 @@ static void wm_render_egl_restore(const WmRenderPrevEgl *prev,
 		}
 		return;
 	}
-	if (!eglMakeCurrent(display, prev->draw_surface, prev->read_surface,
+	if (prev->display == EGL_NO_DISPLAY) {
+		wm_log_c(WM_LOG_C_TRACE, "render",
+			"cannot restore previous egl context without a display");
+		return;
+	}
+	if (!eglMakeCurrent(prev->display, prev->draw_surface, prev->read_surface,
 			prev->context)) {
 		wm_log_c(WM_LOG_C_TRACE, "render",
 			"failed to restore previous egl context after frame");
 	}
+}
+
+bool wlr_bridge_run_in_gl(WlrBridge *bridge, WmGlTaskFn fn, void *userdata) {
+	if (bridge == NULL || fn == NULL || bridge->renderer == NULL) {
+		return false;
+	}
+	WmRenderPrevEgl prev = {0};
+	EGLDisplay active_display = EGL_NO_DISPLAY;
+	if (!wm_render_egl_make_current(bridge, &active_display, &prev)) {
+		return false;
+	}
+	fn(userdata);
+	wm_render_egl_restore(&prev, active_display);
+	return true;
 }
 
 typedef struct WmRenderCollector {
