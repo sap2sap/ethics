@@ -1,6 +1,7 @@
 #include "wm/app/server.hpp"
 
 #include "wm/core/output.hpp"
+#include "wm/core/view_ops.hpp"
 #include "wm/platform/wlroots_bridge.h"
 #include "wm/render/output_target.hpp"
 #include "wm/render/renderer.hpp"
@@ -69,6 +70,49 @@ void server_pre_destroy(void* userdata) {
     } catch (...) {
         if (state != nullptr) {
             state->bridge = nullptr;
+        }
+    }
+}
+
+void configure_view(ServerState* state, const wm::View& view, bool activated) {
+    if (state == nullptr || state->bridge == nullptr) {
+        return;
+    }
+    const double w = view.target_box.w > 0.0
+                         ? view.target_box.w
+                         : (view.preferred_size.x > 0.0 ? view.preferred_size.x : 800.0);
+    const double h = view.target_box.h > 0.0
+                         ? view.target_box.h
+                         : (view.preferred_size.y > 0.0 ? view.preferred_size.y : 600.0);
+    const uint64_t toplevel_id =
+        view.toplevel_id != 0 ? view.toplevel_id : view.surface_id;
+    if (toplevel_id == 0) {
+        return;
+    }
+    if (!wlr_bridge_toplevel_configure(state->bridge, toplevel_id,
+                                       static_cast<uint32_t>(w),
+                                       static_cast<uint32_t>(h), activated,
+                                       !view.floating)) {
+        LOG_T("server", "configure failed toplevel=%llu",
+              static_cast<unsigned long long>(toplevel_id));
+    }
+}
+
+void sync_activation(ServerState* state, wm::ViewId previous_focused) {
+    if (state == nullptr || state->bridge == nullptr) {
+        return;
+    }
+    if (previous_focused.valid()) {
+        if (const wm::View* previous =
+                wm::view_registry_find(state->views, previous_focused)) {
+            configure_view(state, *previous, false);
+        }
+    }
+    const wm::ViewId current = state->seat.focused_view;
+    if (current.valid()) {
+        if (const wm::View* focused =
+                wm::view_registry_find(state->views, current)) {
+            configure_view(state, *focused, true);
         }
     }
 }
@@ -202,15 +246,77 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
         handle_output_frame(state, id, event);
         break;
     }
-    case WM_EVENT_SURFACE_MAP:
+    case WM_EVENT_SURFACE_MAP: {
         dispatch_surface_event("surface_map", id, payload);
+        const auto* event = static_cast<const WmSurfaceEvent*>(payload);
+        if (state == nullptr || state->bridge == nullptr || event == nullptr ||
+            event->surface_id == 0 ||
+            wm::view_registry_find_by_surface(state->views, event->surface_id) != nullptr) {
+            break;
+        }
+        WmToplevelInfo info{};
+        if (!wlr_bridge_toplevel_get_info(state->bridge, event->surface_id, &info)) {
+            LOG_D("event", "surface_map ignored non-toplevel surface=%llu",
+                  static_cast<unsigned long long>(event->surface_id));
+            break;
+        }
+        const wm::ViewId previous = state->seat.focused_view;
+        const wm::ViewId mapped = wm::view_map(
+            state->workspaces, state->views, state->seat, state->outputs,
+            event->surface_id, event->surface_id, info.title, info.app_id,
+            wm::Vec2{info.width > 0 ? static_cast<double>(info.width) : 0.0,
+                     info.height > 0 ? static_cast<double>(info.height) : 0.0});
+        if (mapped.valid()) {
+            sync_activation(state, previous);
+            LOG_D("event", "view_map surface=%llu view=%llu title=%s app_id=%s %ux%u",
+                  static_cast<unsigned long long>(event->surface_id),
+                  static_cast<unsigned long long>(mapped.value), info.title,
+                  info.app_id, static_cast<unsigned int>(info.width),
+                  static_cast<unsigned int>(info.height));
+        } else {
+            LOG_D("event", "view_map rejected surface=%llu",
+                  static_cast<unsigned long long>(event->surface_id));
+        }
         break;
-    case WM_EVENT_SURFACE_UNMAP:
+    }
+    case WM_EVENT_SURFACE_UNMAP: {
         dispatch_surface_event("surface_unmap", id, payload);
+        const auto* event = static_cast<const WmSurfaceEvent*>(payload);
+        if (state == nullptr || event == nullptr ||
+            wm::view_registry_find_by_surface(state->views, event->surface_id) == nullptr) {
+            break;
+        }
+        const wm::ViewId previous = state->seat.focused_view;
+        const bool removed = wm::view_unmap(state->workspaces, state->views,
+                                            state->seat, event->surface_id);
+        if (removed) {
+            if (state->seat.focused_view != previous) {
+                sync_activation(state, previous);
+            }
+            LOG_D("event", "view_unmap surface=%llu",
+                  static_cast<unsigned long long>(event->surface_id));
+        }
         break;
-    case WM_EVENT_SURFACE_DESTROY:
+    }
+    case WM_EVENT_SURFACE_DESTROY: {
         dispatch_surface_event("surface_destroy", id, payload);
+        const auto* event = static_cast<const WmSurfaceEvent*>(payload);
+        if (state == nullptr || event == nullptr ||
+            wm::view_registry_find_by_surface(state->views, event->surface_id) == nullptr) {
+            break;
+        }
+        const wm::ViewId previous = state->seat.focused_view;
+        const bool removed = wm::view_unmap(state->workspaces, state->views,
+                                            state->seat, event->surface_id);
+        if (removed) {
+            if (state->seat.focused_view != previous) {
+                sync_activation(state, previous);
+            }
+            LOG_D("event", "view_destroy surface=%llu",
+                  static_cast<unsigned long long>(event->surface_id));
+        }
         break;
+    }
     case WM_EVENT_SURFACE_COMMIT:
         dispatch_surface_event("surface_commit", id, payload);
         break;
@@ -490,7 +596,12 @@ bool server_dispatch_action(const ParsedAction& action) {
     if (!server_active() || action.action == Action::None) {
         return false;
     }
-    return dispatch_action(action.action, action.args, g_server->action_ctx);
+    const ViewId previous = g_server->seat.focused_view;
+    const bool ok = dispatch_action(action.action, action.args, g_server->action_ctx);
+    if (ok && g_server->seat.focused_view != previous) {
+        sync_activation(g_server, previous);
+    }
+    return ok;
 }
 
 bool server_dispatch_action_text(std::string_view text) {
