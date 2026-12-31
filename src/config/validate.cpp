@@ -121,9 +121,9 @@ void validate_layout(const toml::table& root, Config& out, std::vector<ConfigErr
     if (!value.has_value()) {
         return;
     }
-    if (*value != "bsp" && *value != "canvas" && *value != "monocle") {
+    if (*value != "dwindle" && *value != "canvas" && *value != "monocle") {
         const toml::node* node = layout->get("default");
-        push_error(*node, "layout.default", "must be one of \"bsp\", \"canvas\", \"monocle\"",
+        push_error(*node, "layout.default", "must be one of \"dwindle\", \"canvas\", \"monocle\"",
                     errors);
         return;
     }
@@ -300,8 +300,8 @@ void check_feature(const toml::table& root, const char* section, const char* fie
 void validate_modules(const toml::table& root, const Config& cfg,
                       std::vector<ConfigError>& errors) {
     const std::string& layout = cfg.layout.default_layout;
-    if (layout == "bsp") {
-        check_feature(root, "layout", "default", true, Feature::LayoutBsp, "MOD_LAYOUT_BSP",
+    if (layout == "dwindle") {
+        check_feature(root, "layout", "default", true, Feature::LayoutDwindle, "MOD_LAYOUT_DWINDLE",
                       errors);
     } else if (layout == "canvas") {
         check_feature(root, "layout", "default", true, Feature::LayoutCanvas, "MOD_LAYOUT_CANVAS",

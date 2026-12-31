@@ -31,7 +31,7 @@ SHADERS_H := $(BUILD_DIR)/generated/shaders.hpp
 
 -include $(MODULES_MK)
 
-MODULE_NAMES := MOD_LAYOUT_BSP MOD_LAYOUT_CANVAS MOD_LAYOUT_MONOCLE MOD_ANIMATIONS \
+MODULE_NAMES := MOD_LAYOUT_DWINDLE MOD_LAYOUT_CANVAS MOD_LAYOUT_MONOCLE MOD_ANIMATIONS \
 	MOD_ROUNDING MOD_GRADIENT_BORDER MOD_SHADOWS MOD_BLUR MOD_IPC MOD_XWAYLAND
 MOD_DEFINES := $(foreach mod,$(MODULE_NAMES),-D$(mod)=$($(mod)))
 
@@ -84,9 +84,9 @@ LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 
 CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/lsan.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp src/core/output.cpp
 INPUT_CPP_SOURCES ?=
-RENDER_BASE_CPP_SOURCES ?= src/render/shader_library.cpp src/render/capabilities.cpp src/render/matrix.cpp src/render/gles2/quad.cpp src/render/gles2/gl_state.cpp
+RENDER_BASE_CPP_SOURCES ?= src/render/shader_library.cpp src/render/capabilities.cpp src/render/matrix.cpp src/render/gles2/quad.cpp src/render/gles2/gl_state.cpp src/render/gles2/renderer.cpp
 WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/output.c src/platform/wlroots/renderer.c src/platform/wlroots/render.c src/platform/wlroots/compositor.c src/platform/wlroots/surface.c src/platform/wlroots/xdg_shell.c src/platform/wlroots/layer_shell.c src/platform/wlroots/cursor.c src/platform/wlroots/seat.c src/platform/wlroots/input.c
-LAYOUT_BSP_CPP_SOURCES ?=
+LAYOUT_DWINDLE_CPP_SOURCES ?=
 LAYOUT_CANVAS_CPP_SOURCES ?=
 LAYOUT_MONOCLE_CPP_SOURCES ?=
 ANIMATIONS_CPP_SOURCES ?=
@@ -100,8 +100,8 @@ XWAYLAND_C_SOURCES ?=
 C_SOURCES ?= $(WLR_BRIDGE_BASE_C_SOURCES)
 CPP_SOURCES ?= $(CORE_CPP_SOURCES) $(INPUT_CPP_SOURCES) $(RENDER_BASE_CPP_SOURCES) src/main.cpp
 
-ifeq ($(MOD_LAYOUT_BSP),1)
-CPP_SOURCES += $(LAYOUT_BSP_CPP_SOURCES)
+ifeq ($(MOD_LAYOUT_DWINDLE),1)
+CPP_SOURCES += $(LAYOUT_DWINDLE_CPP_SOURCES)
 endif
 ifeq ($(MOD_LAYOUT_CANVAS),1)
 CPP_SOURCES += $(LAYOUT_CANVAS_CPP_SOURCES)

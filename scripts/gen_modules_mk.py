@@ -3,7 +3,7 @@ import re
 import sys
 
 KNOWN_MODULES = (
-    "MOD_LAYOUT_BSP",
+    "MOD_LAYOUT_DWINDLE",
     "MOD_LAYOUT_CANVAS",
     "MOD_LAYOUT_MONOCLE",
     "MOD_ANIMATIONS",

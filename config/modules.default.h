@@ -1,5 +1,5 @@
 #pragma once
-#define MOD_LAYOUT_BSP          1
+#define MOD_LAYOUT_DWINDLE          1
 #define MOD_LAYOUT_CANVAS       1
 #define MOD_LAYOUT_MONOCLE      1
 #define MOD_ANIMATIONS          1

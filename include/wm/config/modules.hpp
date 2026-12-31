@@ -3,7 +3,7 @@
 namespace wm {
 
 enum class Feature {
-    LayoutBsp,
+    LayoutDwindle,
     LayoutCanvas,
     LayoutMonocle,
     Animations,

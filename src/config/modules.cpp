@@ -4,8 +4,8 @@ namespace wm {
 
 bool module_available(Feature feature) {
     switch (feature) {
-    case Feature::LayoutBsp:
-#if MOD_LAYOUT_BSP
+    case Feature::LayoutDwindle:
+#if MOD_LAYOUT_DWINDLE
         return true;
 #else
         return false;

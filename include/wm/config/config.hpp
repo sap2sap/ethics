@@ -13,7 +13,7 @@ struct ConfigError {
 };
 
 struct LayoutConfig {
-    std::string default_layout = "bsp";
+    std::string default_layout = "dwindle";
 };
 
 struct CameraConfig {
@@ -54,7 +54,7 @@ std::filesystem::path config_file_path(const std::string& cli_override = {});
 std::filesystem::path animations_file_path(const std::string& cli_override = {});
 
 inline constexpr char kDefaultConfigToml[] = R"toml([layout]
-default = "bsp"
+default = "dwindle"
 
 [camera]
 zoom_min = 0.25

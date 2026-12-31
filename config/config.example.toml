@@ -1,16 +1,22 @@
 # ethics example configuration
 # Copy to ~/.config/ethics/ethics.toml and adjust as needed.
+# Full target schema: keys for later stages are documented here now; sections
+# whose stage is not yet implemented are ignored with a warning until then.
 
 [layout]
-# type: string | default: "bsp" | allowed: "bsp", "canvas", "monocle"
-default = "bsp"
+# type: string | default: "dwindle" | allowed: "dwindle", "canvas", "monocle"
+default = "dwindle"
+# type: integer | default: 6 | range: 0..100 | world px between tiled windows
+gap_in = 6
+# type: integer | default: 12 | range: 0..100 | world px between tiled windows and work area edge
+gap_out = 12
 
 [camera]
 # type: float | default: 0.25 | range: > 0 (must be <= zoom_max)
 zoom_min = 0.25
 # type: float | default: 2.00 | range: > 0 (must be >= zoom_min)
 zoom_max = 2.00
-# type: float | default: 0.20 | range: > 0
+# type: float | default: 0.20 | range: > 0 | multiplicative: zoom * (1 +/- zoom_step)
 zoom_step = 0.20
 # type: string | default: "cursor" | allowed: "cursor", "center"
 zoom_anchor = "cursor"
@@ -21,6 +27,73 @@ enabled = true
 # type: integer | default: 220 | range: 0..5000
 duration_ms = 220
 
+[input]
+# type: string | default: "us" | xkb layout
+xkb_layout = "us"
+# type: string | default: "" | xkb options
+xkb_options = ""
+# type: integer | default: 25 | range: 0..100
+repeat_rate = 25
+# type: integer | default: 600 | range: 100..2000
+repeat_delay = 600
+# type: string | default: "normal" | normal = focus on hover, strict = focus on click, none = disabled
+follow_mouse = "normal"
+# type: float | default: 1.0 | range: 0.1..5.0
+sensitivity = 1.0
+
+[bindings]
+# key = MOD+...+KEY (SUPER|CTRL|ALT|SHIFT + case-insensitive xkb keysym name)
+# value = action string: spawn CMD... | exit | close | focus next|prev|l|r|u|d |
+# swap l|r|u|d | move DX DY | resize DX DY | swap_split | workspace N |
+# move_to_workspace N | layout KIND | toggle_layout KIND1 KIND2 | maximize |
+# toggle_floating | zoom in|out|reset | pan LEFT|RIGHT|UP|DOWN
+"SUPER+Return" = "spawn foot"
+"SUPER+Q" = "close"
+"SUPER+E" = "exit"
+"SUPER+1" = "workspace 1"
+"SUPER+2" = "workspace 2"
+"SUPER+3" = "workspace 3"
+"SUPER+4" = "workspace 4"
+"SUPER+5" = "workspace 5"
+"SUPER+6" = "workspace 6"
+"SUPER+7" = "workspace 7"
+"SUPER+8" = "workspace 8"
+"SUPER+9" = "workspace 9"
+"SUPER+0" = "workspace 10"
+"SUPER+SHIFT+1" = "move_to_workspace 1"
+"SUPER+SHIFT+2" = "move_to_workspace 2"
+"SUPER+SHIFT+3" = "move_to_workspace 3"
+"SUPER+SHIFT+4" = "move_to_workspace 4"
+"SUPER+SHIFT+5" = "move_to_workspace 5"
+"SUPER+SHIFT+6" = "move_to_workspace 6"
+"SUPER+SHIFT+7" = "move_to_workspace 7"
+"SUPER+SHIFT+8" = "move_to_workspace 8"
+"SUPER+SHIFT+9" = "move_to_workspace 9"
+"SUPER+SHIFT+0" = "move_to_workspace 10"
+"SUPER+H" = "focus l"
+"SUPER+J" = "focus d"
+"SUPER+K" = "focus u"
+"SUPER+L" = "focus r"
+"SUPER+SHIFT+H" = "swap l"
+"SUPER+SHIFT+J" = "swap d"
+"SUPER+SHIFT+K" = "swap u"
+"SUPER+SHIFT+L" = "swap r"
+"SUPER+ALT+H" = "move -10 0"
+"SUPER+ALT+J" = "move 0 10"
+"SUPER+ALT+K" = "move 0 -10"
+"SUPER+ALT+L" = "move 10 0"
+"SUPER+CTRL+H" = "resize -10 0"
+"SUPER+CTRL+J" = "resize 0 10"
+"SUPER+CTRL+K" = "resize 0 -10"
+"SUPER+CTRL+L" = "resize 10 0"
+"SUPER+S" = "swap_split"
+"SUPER+B" = "toggle_layout dwindle canvas"
+"SUPER+F" = "maximize"
+"SUPER+V" = "toggle_floating"
+"SUPER+Minus" = "zoom out"
+"SUPER+Equal" = "zoom in"
+"SUPER+CTRL+0" = "zoom reset"
+
 [render]
 # type: bool | default: true | range: true or false
 rounding = true
@@ -28,8 +101,44 @@ rounding = true
 shadows = true
 # type: bool | default: true | range: true or false
 gradient_border = true
-# type: bool | default: false | range: true or false
+# type: bool | default: false | range: true or false | master switch, requires MOD_BLUR=1
 blur = false
+
+[decoration]
+# type: integer | default: 12 | range: 0..64
+radius = 12
+# type: integer | default: 2 | range: 0..32
+border_width = 2
+# type: string | default: "#89b4faff" | format: #rrggbbaa
+border_focused = "#89b4faff"
+# type: string | default: "#6c7086aa" | format: #rrggbbaa
+border_unfocused = "#6c7086aa"
+# type: bool | default: false | range: true or false
+gradient = false
+# type: string | default: "#89b4faff" | format: #rrggbbaa
+gradient_a = "#89b4faff"
+# type: string | default: "#cba6f7ff" | format: #rrggbbaa
+gradient_b = "#cba6f7ff"
+# type: integer | default: 45 | range: 0..360 | degrees
+gradient_angle = 45
+# type: integer | default: 0 | range: -128..128
+shadow_offset_x = 0
+# type: integer | default: 4 | range: -128..128
+shadow_offset_y = 4
+# type: integer | default: 12 | range: 0..128
+shadow_spread = 12
+# type: string | default: "#00000080" | format: #rrggbbaa
+shadow_color = "#00000080"
+# type: float | default: 0.88 | range: 0..1
+active_opacity = 0.88
+# type: float | default: 0.75 | range: 0..1
+inactive_opacity = 0.75
+
+[blur]
+# type: integer | default: 2 | range: 1..4
+iterations = 2
+# type: float | default: 1.0 | range: 0.5..4.0
+offset = 1.0
 
 [ipc]
 # type: bool | default: true | range: true or false
