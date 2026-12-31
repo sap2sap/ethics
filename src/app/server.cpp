@@ -95,7 +95,13 @@ void configure_view(ServerState* state, const wm::View& view, bool activated) {
                                        !view.floating)) {
         LOG_T("server", "configure failed toplevel=%llu",
               static_cast<unsigned long long>(toplevel_id));
+        return;
     }
+    LOG_D("server",
+          "toplevel_configure id=%llu width=%u height=%u activated=%d tiled=%d",
+          static_cast<unsigned long long>(toplevel_id),
+          static_cast<unsigned int>(w), static_cast<unsigned int>(h),
+          activated ? 1 : 0, view.floating ? 0 : 1);
 }
 
 void sync_activation(ServerState* state, wm::ViewId previous_focused) {

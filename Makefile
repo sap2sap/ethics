@@ -161,6 +161,39 @@ TEST_LAYER_SHELL_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $
 TEST_RUN_IN_GL_SOURCE := tests/unit/test_run_in_gl.cpp
 TEST_RUN_IN_GL_BIN := $(BUILD_DIR)/tests/test_run_in_gl
 TEST_RUN_IN_GL_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_RUN_IN_GL_SOURCE)))
+TEST_VIEW_REGISTRY_SOURCE := tests/unit/test_view_registry.cpp
+TEST_VIEW_REGISTRY_BIN := $(BUILD_DIR)/tests/test_view_registry
+TEST_VIEW_REGISTRY_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_VIEW_REGISTRY_SOURCE)))
+TEST_FOCUS_SOURCE := tests/unit/test_focus.cpp
+TEST_FOCUS_BIN := $(BUILD_DIR)/tests/test_focus
+TEST_FOCUS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_FOCUS_SOURCE)))
+TEST_WORKSPACE_SOURCE := tests/unit/test_workspace.cpp
+TEST_WORKSPACE_BIN := $(BUILD_DIR)/tests/test_workspace
+TEST_WORKSPACE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_WORKSPACE_SOURCE)))
+TEST_WORKSPACE_OPS_SOURCE := tests/unit/test_workspace_ops.cpp
+TEST_WORKSPACE_OPS_BIN := $(BUILD_DIR)/tests/test_workspace_ops
+TEST_WORKSPACE_OPS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_WORKSPACE_OPS_SOURCE)))
+TEST_VIEW_OPS_SOURCE := tests/unit/test_view_ops.cpp
+TEST_VIEW_OPS_BIN := $(BUILD_DIR)/tests/test_view_ops
+TEST_VIEW_OPS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_VIEW_OPS_SOURCE)))
+TEST_ZORDER_SOURCE := tests/unit/test_zorder.cpp
+TEST_ZORDER_BIN := $(BUILD_DIR)/tests/test_zorder
+TEST_ZORDER_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_ZORDER_SOURCE)))
+TEST_OUTPUT_WORKSPACE_SOURCE := tests/unit/test_output_workspace.cpp
+TEST_OUTPUT_WORKSPACE_BIN := $(BUILD_DIR)/tests/test_output_workspace
+TEST_OUTPUT_WORKSPACE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_OUTPUT_WORKSPACE_SOURCE)))
+TEST_ACTION_SOURCE := tests/unit/test_action.cpp
+TEST_ACTION_BIN := $(BUILD_DIR)/tests/test_action
+TEST_ACTION_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_ACTION_SOURCE)))
+TEST_TYPES_SOURCE := tests/unit/test_types.cpp
+TEST_TYPES_BIN := $(BUILD_DIR)/tests/test_types
+TEST_TYPES_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_TYPES_SOURCE)))
+TEST_VIEW_SOURCE := tests/unit/test_view.cpp
+TEST_VIEW_BIN := $(BUILD_DIR)/tests/test_view
+TEST_VIEW_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_VIEW_SOURCE)))
+TEST_SEAT_SOURCE := tests/unit/test_seat.cpp
+TEST_SEAT_BIN := $(BUILD_DIR)/tests/test_seat
+TEST_SEAT_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_SEAT_SOURCE)))
 TEST_PROBE_SOURCE := tests/integration/probe_globals.c
 TEST_PROBE_BIN := $(BUILD_DIR)/tests/probe_globals
 TEST_PROBE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE_SOURCE)))
@@ -170,11 +203,16 @@ TEST_PROBE_OUTPUTS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE
 FAKE_HOST_SOURCE := tests/integration/fake_host_wayland.c
 FAKE_HOST_BIN := $(BUILD_DIR)/tests/fake_host_wayland
 FAKE_HOST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(FAKE_HOST_SOURCE) $(XDG_SHELL_CODE)))
-TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_XDG_SHELL_OBJECTS) $(TEST_LAYER_SHELL_OBJECTS) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_OBJECTS),) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
-TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN) $(TEST_XDG_SHELL_BIN) $(TEST_LAYER_SHELL_BIN) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_BIN),)
+TEST_EXTRA_UNIT_DEFS := \
+	VIEW_REGISTRY FOCUS WORKSPACE WORKSPACE_OPS VIEW_OPS ZORDER \
+	OUTPUT_WORKSPACE ACTION TYPES VIEW SEAT
+TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_XDG_SHELL_OBJECTS) $(TEST_LAYER_SHELL_OBJECTS) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_OBJECTS),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_OBJECTS),)) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
+TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN) $(TEST_XDG_SHELL_BIN) $(TEST_LAYER_SHELL_BIN) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_BIN),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_BIN),))
+TEST_EXTRA_RUNS := $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),./$(TEST_$(t)_BIN),))
 TEST_DEPS = $(TEST_OBJECTS:.o=.d)
 TEST_STAGE5_SCRIPT := tests/integration/test_stage5.sh
 TEST_STAGE6_SCRIPT := tests/integration/test_stage6.sh
+TEST_STAGE10_SCRIPT := $(wildcard tests/integration/test_stage10_gate.sh)
 
 BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
 PROBE_TARGET = $(if $(wildcard $(TEST_PROBE_SOURCE)),$(TEST_PROBE_BIN),)
@@ -332,6 +370,15 @@ $(TEST_RUN_IN_GL_BIN): $(TEST_RUN_IN_GL_OBJECTS)
 	$(Q)$(CXX) $(LDFLAGS) $(TEST_RUN_IN_GL_OBJECTS) -o $@ $(LDLIBS)
 endif
 
+define TEST_EXTRA_UNIT_RULE
+ifneq ($$(wildcard $$(TEST_$(1)_SOURCE)),)
+$$(TEST_$(1)_BIN): $$(TEST_$(1)_OBJECTS)
+	$$(Q)mkdir -p $$(@D)
+	$$(Q)$$(CXX) $$(LDFLAGS) $$(TEST_$(1)_OBJECTS) -o $$@ $$(LDLIBS)
+endif
+endef
+$(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(eval $(call TEST_EXTRA_UNIT_RULE,$(t))))
+
 ifneq ($(wildcard $(TEST_PROBE_SOURCE)),)
 $(TEST_PROBE_BIN): $(TEST_PROBE_OBJECTS)
 	$(Q)mkdir -p $(@D)
@@ -361,8 +408,12 @@ test: all $(TEST_BINS) $(TEST_PROBE_OUTPUTS_BIN) $(FAKE_HOST_TARGET)
 	$(Q)./$(TEST_XDG_SHELL_BIN)
 	$(Q)./$(TEST_LAYER_SHELL_BIN)
 	$(Q)./$(TEST_RUN_IN_GL_BIN)
+	$(Q)set -e; for t in $(TEST_EXTRA_RUNS); do $$t; done
 	$(Q)sh $(TEST_STAGE5_SCRIPT)
 	$(Q)sh $(TEST_STAGE6_SCRIPT)
+ifneq ($(TEST_STAGE10_SCRIPT),)
+	$(Q)sh $(TEST_STAGE10_SCRIPT)
+endif
 
 clean:
 	$(Q)rm -rf $(BUILD_DIR)

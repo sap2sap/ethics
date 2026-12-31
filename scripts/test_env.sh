@@ -212,11 +212,13 @@ eth_start() {
         } >"$_eth_launch"
         chmod 700 "$_eth_launch" 2>/dev/null || true
         rm -f "$_eth_pf"
-        if ! hyprctl dispatch exec "[workspace $_eth_ws silent] sh $_eth_launch" >/dev/null 2>&1; then
-            printf 'eth_start: failed to launch nested window on workspace %s\n' "$_eth_ws" >&2
-            rm -f "$_eth_launch"
-            _eth_purge_leftovers || true
-            return 1
+        if ! hyprctl dispatch "hl.dsp.exec_cmd(\"sh $_eth_launch\", {workspace=\"$_eth_ws silent\", no_focus=true})" >/dev/null 2>&1; then
+            if ! hyprctl dispatch exec "[workspace $_eth_ws silent] sh $_eth_launch" >/dev/null 2>&1; then
+                printf 'eth_start: failed to launch nested window on workspace %s\n' "$_eth_ws" >&2
+                rm -f "$_eth_launch"
+                _eth_purge_leftovers || true
+                return 1
+            fi
         fi
         _eth_pid=""
         _eth_wait=0
