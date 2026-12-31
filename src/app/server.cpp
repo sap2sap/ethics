@@ -1,5 +1,7 @@
 #include "wm/app/server.hpp"
 
+#include "wm/camera/camera_commands.hpp"
+#include "wm/config/active.hpp"
 #include "wm/core/output.hpp"
 #include "wm/core/view_ops.hpp"
 #include "wm/platform/wlroots_bridge.h"
@@ -23,6 +25,9 @@ struct ServerState {
     wm::ActionContext action_ctx;
     wm::render::Renderer renderer;
     std::unordered_map<WmOutputId, wm::render::OutputTarget> output_targets;
+    bool pointer_tracked = false;
+    WmOutputId pointer_output = 0;
+    wm::Vec2 pointer_layout;
 };
 
 struct RendererInitTask {
@@ -31,6 +36,107 @@ struct RendererInitTask {
 };
 
 ServerState* g_server = nullptr;
+
+bool camera_focused_workspace(ServerState* state, uint32_t& workspace) {
+    if (state == nullptr) {
+        return false;
+    }
+    const WmOutputId focused = wm::output_focused(state->outputs);
+    if (focused == 0) {
+        return false;
+    }
+    const uint32_t number = wm::output_active_workspace(state->outputs, focused);
+    if (!wm::workspace_number_valid(number) ||
+        wm::workspace_pool_get(state->workspaces, number) == nullptr) {
+        return false;
+    }
+    workspace = number;
+    return true;
+}
+
+wm::Vec2 camera_zoom_anchor(ServerState* state, WmOutputId focused, const wm::CameraConfig& cfg) {
+    wm::Vec2 center{};
+    if (const wm::Output* output = wm::output_registry_find(state->outputs, focused)) {
+        center = wm::Vec2{static_cast<double>(output->width) * 0.5,
+                          static_cast<double>(output->height) * 0.5};
+    }
+    if (cfg.zoom_anchor == "center") {
+        return center;
+    }
+    if (state->pointer_tracked && state->pointer_output == focused && focused != 0) {
+        if (const wm::Output* output =
+                wm::output_registry_find(state->outputs, focused)) {
+            return wm::Vec2{state->pointer_layout.x - output->full_area.x,
+                            state->pointer_layout.y - output->full_area.y};
+        }
+    }
+    return center;
+}
+
+const wm::Output* pointer_output_at(ServerState* state, double x, double y,
+                                    WmOutputId preferred) {
+    const wm::Output* found = nullptr;
+    for (const wm::Output& output : state->outputs.entries) {
+        if (x < output.full_area.x ||
+            x >= output.full_area.x + output.full_area.width ||
+            y < output.full_area.y ||
+            y >= output.full_area.y + output.full_area.height) {
+            continue;
+        }
+        if (output.id == preferred) {
+            return &output;
+        }
+        if (found == nullptr) {
+            found = &output;
+        }
+    }
+    return found;
+}
+
+void track_pointer(ServerState* state, double x, double y) {
+    if (state == nullptr) {
+        return;
+    }
+    const WmOutputId focused = wm::output_focused(state->outputs);
+    const wm::Output* owner = pointer_output_at(state, x, y, focused);
+    if (owner == nullptr) {
+        state->pointer_tracked = false;
+        state->pointer_output = 0;
+        return;
+    }
+    state->pointer_tracked = true;
+    state->pointer_output = owner->id;
+    state->pointer_layout = wm::Vec2{x, y};
+}
+
+bool camera_apply_zoom(ServerState* state, wm::ZoomDir dir) {
+    uint32_t number = 0;
+    if (!camera_focused_workspace(state, number)) {
+        return false;
+    }
+    const std::shared_ptr<const wm::Config> cfg = wm::config_active();
+    if (!cfg) {
+        return false;
+    }
+    const WmOutputId focused = wm::output_focused(state->outputs);
+    const wm::Vec2 anchor = camera_zoom_anchor(state, focused, cfg->camera);
+    wm::CameraState& cam = wm::workspace_camera(state->workspaces, number);
+    cam = wm::camera_command_zoom(cam, cfg->camera, dir, anchor);
+    return true;
+}
+
+bool camera_apply_pan(ServerState* state, wm::Direction dir) {
+    uint32_t number = 0;
+    if (!camera_focused_workspace(state, number)) {
+        return false;
+    }
+    if (!wm::config_active()) {
+        return false;
+    }
+    wm::CameraState& cam = wm::workspace_camera(state->workspaces, number);
+    cam = wm::camera_command_pan(cam, dir);
+    return true;
+}
 
 void renderer_init_task(void* userdata) {
     RendererInitTask* task = static_cast<RendererInitTask*>(userdata);
@@ -132,6 +238,13 @@ void handle_output_frame(ServerState* state, WmOutputId id,
           static_cast<unsigned long long>(id),
           event != nullptr ? event->name : "<null>");
 
+    if (event != nullptr) {
+        if (wm::Output* tracked = wm::output_registry_find(state->outputs, id)) {
+            tracked->full_area.x = static_cast<double>(event->x);
+            tracked->full_area.y = static_cast<double>(event->y);
+        }
+    }
+
     WmOutputInfo info{};
     if (wlr_bridge_output_get_info(state->bridge, id, &info) &&
         info.width != 0 && info.height != 0) {
@@ -230,6 +343,13 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
             info.transform = event->transform;
         }
         wm::output_registry_upsert(state->outputs, info);
+        if (wm::Output* registered =
+                wm::output_registry_find(state->outputs, info.id != 0 ? info.id : id)) {
+            if (event != nullptr) {
+                registered->full_area.x = static_cast<double>(event->x);
+                registered->full_area.y = static_cast<double>(event->y);
+            }
+        }
         if (!wlr_bridge_output_schedule_frame(state->bridge, id)) {
             LOG_T("event", "output_added schedule failed id=%llu",
                   static_cast<unsigned long long>(id));
@@ -240,6 +360,10 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
         dispatch_output_event("output_removed", id, payload);
         if (state != nullptr) {
             wm::output_registry_remove(state->outputs, id);
+            if (state->pointer_output == id) {
+                state->pointer_tracked = false;
+                state->pointer_output = 0;
+            }
             auto it = state->output_targets.find(id);
             if (it != state->output_targets.end()) {
                 wm::render::output_target_invalidate(it->second);
@@ -354,6 +478,9 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
             LOG_D("event", "pointer_motion id=%llu payload=null",
                   static_cast<unsigned long long>(id));
             break;
+        }
+        if (state != nullptr) {
+            track_pointer(state, event->x, event->y);
         }
         LOG_D("event", "pointer_motion time=%u x=%.2f y=%.2f dx=%.2f dy=%.2f",
               event->time_msec, event->x, event->y, event->dx, event->dy);
@@ -529,6 +656,12 @@ bool server_start(const ServerOptions& options) {
     state->action_ctx.views = &state->views;
     state->action_ctx.seat = &state->seat;
     state->action_ctx.request_exit = []() { server_stop(); };
+    state->action_ctx.camera_zoom = [state](wm::ZoomDir dir) {
+        return camera_apply_zoom(state, dir);
+    };
+    state->action_ctx.camera_pan = [state](wm::Direction dir) {
+        return camera_apply_pan(state, dir);
+    };
 
     g_server = state;
     if (!wlr_bridge_start(bridge)) {
