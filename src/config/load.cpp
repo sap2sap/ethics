@@ -28,6 +28,8 @@ ConfigResult parse_config(std::string_view text) {
         validate_camera(parsed.table, candidate, result.errors);
         validate_animation(parsed.table, candidate, result.errors);
         validate_render(parsed.table, candidate, result.errors);
+        validate_input(parsed.table, candidate, result.errors);
+        validate_bindings(parsed.table, candidate, result.errors);
         validate_ipc(parsed.table, candidate, result.errors);
         validate_modules(parsed.table, candidate, result.errors);
         collect_unknown_keys(parsed.table, result.warnings);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -273,6 +274,117 @@ void validate_ipc(const toml::table& root, Config& out, std::vector<ConfigError>
     }
 }
 
+void validate_input(const toml::table& root, Config& out, std::vector<ConfigError>& errors) {
+    const toml::table* input = section_table(root, "input", errors);
+    if (input == nullptr) {
+        return;
+    }
+
+    const InputConfig defaults = Config{}.input;
+    const std::optional<std::string> xkb_layout =
+        read_string(*input, "input", "xkb_layout", errors);
+    const std::optional<std::string> xkb_options =
+        read_string(*input, "input", "xkb_options", errors);
+    const std::optional<int64_t> repeat_rate = read_integer(*input, "input", "repeat_rate", errors);
+    const std::optional<int64_t> repeat_delay =
+        read_integer(*input, "input", "repeat_delay", errors);
+    const std::optional<std::string> follow_mouse =
+        read_string(*input, "input", "follow_mouse", errors);
+    const std::optional<double> sensitivity = read_number(*input, "input", "sensitivity", errors);
+
+    bool repeat_rate_valid = false;
+    if (repeat_rate.has_value()) {
+        if (repeat_rate.value() < 0 || repeat_rate.value() > 100) {
+            push_error(*input->get("repeat_rate"), "input.repeat_rate", "must be between 0 and 100",
+                        errors);
+        } else {
+            repeat_rate_valid = true;
+        }
+    }
+    bool repeat_delay_valid = false;
+    if (repeat_delay.has_value()) {
+        if (repeat_delay.value() < 100 || repeat_delay.value() > 2000) {
+            push_error(*input->get("repeat_delay"), "input.repeat_delay",
+                        "must be between 100 and 2000", errors);
+        } else {
+            repeat_delay_valid = true;
+        }
+    }
+    bool follow_mouse_valid = false;
+    if (follow_mouse.has_value()) {
+        if (follow_mouse.value() != "normal" && follow_mouse.value() != "strict" &&
+            follow_mouse.value() != "none") {
+            push_error(*input->get("follow_mouse"), "input.follow_mouse",
+                        "must be one of \"normal\", \"strict\", \"none\"", errors);
+        } else {
+            follow_mouse_valid = true;
+        }
+    }
+    bool sensitivity_valid = false;
+    if (sensitivity.has_value()) {
+        if (!(sensitivity.value() >= 0.1 && sensitivity.value() <= 5.0)) {
+            push_error(*input->get("sensitivity"), "input.sensitivity",
+                        "must be between 0.1 and 5.0", errors);
+        } else {
+            sensitivity_valid = true;
+        }
+    }
+
+    if (xkb_layout.has_value()) {
+        out.input.xkb_layout = xkb_layout.value();
+    } else if (input->get("xkb_layout") != nullptr) {
+        out.input.xkb_layout = defaults.xkb_layout;
+    }
+    if (xkb_options.has_value()) {
+        out.input.xkb_options = xkb_options.value();
+    } else if (input->get("xkb_options") != nullptr) {
+        out.input.xkb_options = defaults.xkb_options;
+    }
+    if (repeat_rate_valid) {
+        out.input.repeat_rate = static_cast<int>(repeat_rate.value());
+    } else if (input->get("repeat_rate") != nullptr) {
+        out.input.repeat_rate = defaults.repeat_rate;
+    }
+    if (repeat_delay_valid) {
+        out.input.repeat_delay = static_cast<int>(repeat_delay.value());
+    } else if (input->get("repeat_delay") != nullptr) {
+        out.input.repeat_delay = defaults.repeat_delay;
+    }
+    if (follow_mouse_valid) {
+        out.input.follow_mouse = follow_mouse.value();
+    } else if (input->get("follow_mouse") != nullptr) {
+        out.input.follow_mouse = defaults.follow_mouse;
+    }
+    if (sensitivity_valid) {
+        out.input.sensitivity = sensitivity.value();
+    } else if (input->get("sensitivity") != nullptr) {
+        out.input.sensitivity = defaults.sensitivity;
+    }
+}
+
+void validate_bindings(const toml::table& root, Config& out, std::vector<ConfigError>& errors) {
+    const toml::table* bindings = section_table(root, "bindings", errors);
+    if (bindings == nullptr) {
+        return;
+    }
+
+    std::map<std::string, std::string> parsed;
+    for (const auto& [key, node] : *bindings) {
+        const std::string name = std::string("bindings.") + std::string(key.str());
+        if (!node.is_string()) {
+            push_error(node, name, "expected a string", errors);
+            continue;
+        }
+        const std::optional<std::string> value = node.value<std::string>();
+        if (!value.has_value()) {
+            push_error(node, name, "expected a string", errors);
+            continue;
+        }
+        parsed.emplace(std::string(key.str()), value.value());
+    }
+    out.bindings = std::move(parsed);
+}
+
 namespace {
 
 void check_feature(const toml::table& root, const char* section, const char* field, bool enabled,
@@ -326,7 +438,7 @@ namespace {
 
 bool is_known_section(std::string_view name) {
     return name == "layout" || name == "camera" || name == "animation" || name == "render" ||
-           name == "ipc";
+           name == "input" || name == "bindings" || name == "ipc";
 }
 
 bool is_known_key(std::string_view section, std::string_view key) {
@@ -342,6 +454,13 @@ bool is_known_key(std::string_view section, std::string_view key) {
     }
     if (section == "render") {
         return key == "rounding" || key == "shadows" || key == "gradient_border" || key == "blur";
+    }
+    if (section == "input") {
+        return key == "xkb_layout" || key == "xkb_options" || key == "repeat_rate" ||
+               key == "repeat_delay" || key == "follow_mouse" || key == "sensitivity";
+    }
+    if (section == "bindings") {
+        return true;
     }
     if (section == "ipc") {
         return key == "enabled";
