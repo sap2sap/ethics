@@ -194,6 +194,18 @@ TEST_VIEW_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter
 TEST_SEAT_SOURCE := tests/unit/test_seat.cpp
 TEST_SEAT_BIN := $(BUILD_DIR)/tests/test_seat
 TEST_SEAT_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_SEAT_SOURCE)))
+TEST_TRANSFORM_SOURCE := tests/unit/test_transform.cpp
+TEST_TRANSFORM_BIN := $(BUILD_DIR)/tests/test_transform
+TEST_TRANSFORM_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_TRANSFORM_SOURCE)))
+TEST_CAMERA_SOURCE := tests/unit/test_camera.cpp
+TEST_CAMERA_BIN := $(BUILD_DIR)/tests/test_camera
+TEST_CAMERA_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_CAMERA_SOURCE)))
+TEST_CAMERA_OPS_SOURCE := tests/unit/test_camera_ops.cpp
+TEST_CAMERA_OPS_BIN := $(BUILD_DIR)/tests/test_camera_ops
+TEST_CAMERA_OPS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_CAMERA_OPS_SOURCE)))
+TEST_TWEEN_SOURCE := tests/unit/test_tween.cpp
+TEST_TWEEN_BIN := $(BUILD_DIR)/tests/test_tween
+TEST_TWEEN_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_TWEEN_SOURCE)))
 TEST_CAMERA_COMMANDS_SOURCE := tests/unit/test_camera_commands.cpp
 TEST_CAMERA_COMMANDS_BIN := $(BUILD_DIR)/tests/test_camera_commands
 TEST_CAMERA_COMMANDS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_CAMERA_COMMANDS_SOURCE)))
@@ -211,7 +223,8 @@ FAKE_HOST_BIN := $(BUILD_DIR)/tests/fake_host_wayland
 FAKE_HOST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(FAKE_HOST_SOURCE) $(XDG_SHELL_CODE)))
 TEST_EXTRA_UNIT_DEFS := \
 	VIEW_REGISTRY FOCUS WORKSPACE WORKSPACE_OPS VIEW_OPS ZORDER \
-	OUTPUT_WORKSPACE ACTION TYPES VIEW SEAT CAMERA_COMMANDS RENDER_SCENE
+	OUTPUT_WORKSPACE ACTION TYPES VIEW SEAT CAMERA_COMMANDS RENDER_SCENE \
+	TRANSFORM CAMERA CAMERA_OPS TWEEN
 TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_XDG_SHELL_OBJECTS) $(TEST_LAYER_SHELL_OBJECTS) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_OBJECTS),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_OBJECTS),)) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
 TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN) $(TEST_XDG_SHELL_BIN) $(TEST_LAYER_SHELL_BIN) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_BIN),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_BIN),))
 TEST_EXTRA_RUNS := $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),./$(TEST_$(t)_BIN),))
