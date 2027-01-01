@@ -274,25 +274,33 @@ wm::HitTestResult pointer_hit_test(ServerState* state, wm::Vec2 position,
 }
 
 void dispatch_pointer_button(ServerState* state, const WmPointerButtonEvent* event) {
-    if (state == nullptr || event == nullptr || !event->pressed) {
-        return;
-    }
-    const std::shared_ptr<const wm::Config> cfg = wm::config_active();
-    const wm::FollowMouse follow =
-        cfg ? wm::parse_follow_mouse(cfg->input.follow_mouse) : wm::FollowMouse::Normal;
-    if (!wm::pointer_focus_on_click(follow)) {
+    if (state == nullptr || event == nullptr) {
         return;
     }
     wm::Workspace* hit_workspace = nullptr;
     const wm::HitTestResult hit =
         pointer_hit_test(state, wm::Vec2{event->x, event->y}, &hit_workspace);
-    if (!hit.hit || hit_workspace == nullptr) {
+    if (event->pressed && hit.hit && hit_workspace != nullptr) {
+        const std::shared_ptr<const wm::Config> cfg = wm::config_active();
+        const wm::FollowMouse follow =
+            cfg ? wm::parse_follow_mouse(cfg->input.follow_mouse) : wm::FollowMouse::Normal;
+        if (wm::pointer_focus_on_click(follow)) {
+            const wm::ViewId previous = state->seat.focused_view;
+            if (wm::view_click(*hit_workspace, state->views, state->seat, hit.view_id) &&
+                state->seat.focused_view != previous) {
+                sync_activation(state, previous);
+            }
+        }
+    }
+    if (state->bridge == nullptr) {
         return;
     }
-    const wm::ViewId previous = state->seat.focused_view;
-    if (wm::focus_view(*hit_workspace, state->views, state->seat, hit.view_id) &&
-        state->seat.focused_view != previous) {
-        sync_activation(state, previous);
+    const uint64_t surface_id = state->seat.pointer_focus.valid()
+                                    ? state->seat.pointer_focus.surface_id
+                                    : hit.surface_id;
+    if (surface_id != 0) {
+        wlr_bridge_seat_pointer_button(state->bridge, surface_id, event->time_msec,
+                                       event->button, event->pressed);
     }
 }
 

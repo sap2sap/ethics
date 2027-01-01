@@ -1,6 +1,7 @@
 #include "wm/core/view_ops.hpp"
 
 #include "wm/core/focus.hpp"
+#include "wm/core/zorder.hpp"
 
 #include <algorithm>
 
@@ -76,6 +77,31 @@ bool view_unmap(WorkspacePool& pool, ViewRegistry& registry, Seat& seat,
         view_registry_destroy(registry, id);
     }
     return true;
+}
+
+bool view_raise(Workspace& workspace, const ViewRegistry& registry, ViewId id) {
+    if (!id.valid()) {
+        return false;
+    }
+    ZOrder zorder;
+    for (ViewId candidate : workspace.views) {
+        const View* view = view_registry_find(registry, candidate);
+        if (view != nullptr) {
+            zorder_add(zorder, candidate, view->floating);
+        }
+    }
+    if (!zorder_raise(zorder, id)) {
+        return false;
+    }
+    workspace.views = zorder_ids(zorder);
+    return true;
+}
+
+bool view_click(Workspace& workspace, ViewRegistry& registry, Seat& seat, ViewId id) {
+    if (!focus_view(workspace, registry, seat, id)) {
+        return false;
+    }
+    return view_raise(workspace, registry, id);
 }
 
 } // namespace wm

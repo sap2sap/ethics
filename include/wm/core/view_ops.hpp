@@ -11,4 +11,6 @@ ViewId view_map(WorkspacePool& pool, ViewRegistry& registry, Seat& seat,
                 OutputRegistry& outputs, uint64_t surface_id, uint64_t toplevel_id,
                 std::string_view title, std::string_view app_id, Vec2 preferred_size);
 bool view_unmap(WorkspacePool& pool, ViewRegistry& registry, Seat& seat, uint64_t surface_id);
+bool view_raise(Workspace& workspace, const ViewRegistry& registry, ViewId id);
+bool view_click(Workspace& workspace, ViewRegistry& registry, Seat& seat, ViewId id);
 }
