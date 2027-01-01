@@ -3,15 +3,21 @@
 #include "wm/camera/camera_commands.hpp"
 #include "wm/config/active.hpp"
 #include "wm/core/output.hpp"
+#include "wm/core/view.hpp"
 #include "wm/core/view_ops.hpp"
+#include "wm/core/view_registry.hpp"
+#include "wm/core/workspace.hpp"
 #include "wm/platform/wlroots_bridge.h"
 #include "wm/render/output_target.hpp"
+#include "wm/render/render_scene.hpp"
 #include "wm/render/renderer.hpp"
 #include "wm/util/log.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <new>
 #include <unordered_map>
+#include <utility>
 
 namespace {
 
@@ -229,6 +235,25 @@ void sync_activation(ServerState* state, wm::ViewId previous_focused) {
     }
 }
 
+void raw_output_size(uint32_t effective_width, uint32_t effective_height,
+                     float scale, uint32_t transform, uint32_t& raw_width,
+                     uint32_t& raw_height) {
+    const double s = scale > 0.0f && std::isfinite(scale) ? scale : 1.0;
+    long tw = std::lround(static_cast<double>(effective_width) * s);
+    long th = std::lround(static_cast<double>(effective_height) * s);
+    if (tw < 1) {
+        tw = 1;
+    }
+    if (th < 1) {
+        th = 1;
+    }
+    if ((transform & 1u) != 0) {
+        std::swap(tw, th);
+    }
+    raw_width = static_cast<uint32_t>(tw);
+    raw_height = static_cast<uint32_t>(th);
+}
+
 void handle_output_frame(ServerState* state, WmOutputId id,
                          const WmOutputEvent* event) {
     if (state == nullptr || state->bridge == nullptr) {
@@ -246,8 +271,10 @@ void handle_output_frame(ServerState* state, WmOutputId id,
     }
 
     WmOutputInfo info{};
-    if (wlr_bridge_output_get_info(state->bridge, id, &info) &&
-        info.width != 0 && info.height != 0) {
+    const bool have_info =
+        wlr_bridge_output_get_info(state->bridge, id, &info) &&
+        info.width != 0 && info.height != 0;
+    if (have_info) {
         const WmOutputId output = info.id != 0 ? info.id : id;
         auto it = state->output_targets.find(id);
         if (it == state->output_targets.end()) {
@@ -277,6 +304,42 @@ void handle_output_frame(ServerState* state, WmOutputId id,
         if (it != state->output_targets.end()) {
             wm::render::output_target_invalidate(it->second);
         }
+    }
+
+    const WmOutputId registry_id = info.id != 0 ? info.id : id;
+    if (const wm::Output* output =
+            wm::output_registry_find(state->outputs, registry_id)) {
+        wm::render::RenderScene scene;
+        const uint32_t effective_width = have_info ? info.width : output->width;
+        const uint32_t effective_height = have_info ? info.height : output->height;
+        scene.scale = have_info ? info.scale : output->scale;
+        if (!(scene.scale > 0.0f)) {
+            scene.scale = 1.0f;
+        }
+        scene.transform = have_info ? info.transform : output->transform;
+        raw_output_size(effective_width, effective_height, scene.scale,
+                        scene.transform, scene.width, scene.height);
+        if (const wm::Workspace* ws =
+                wm::workspace_pool_get(state->workspaces, output->active_workspace)) {
+            scene.camera = ws->camera;
+            int z = 0;
+            for (wm::ViewId view_id : ws->views) {
+                const wm::View* view =
+                    wm::view_registry_find(state->views, view_id);
+                if (view == nullptr || !view->mapped) {
+                    continue;
+                }
+                wm::render::RenderWindow window;
+                window.surface_id = view->surface_id;
+                window.world_box = view->world_box;
+                window.z = z++;
+                window.opacity = 1.0f;
+                scene.windows.push_back(window);
+            }
+        }
+        wm::render::renderer_set_scene(state->renderer, id, scene);
+    } else {
+        wm::render::renderer_clear_scene(state->renderer, id);
     }
 
     if (!wlr_bridge_render_frame(state->bridge, id,
@@ -369,6 +432,7 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
                 wm::render::output_target_invalidate(it->second);
                 state->output_targets.erase(it);
             }
+            wm::render::renderer_clear_scene(state->renderer, id);
         }
         break;
     case WM_EVENT_OUTPUT_FRAME: {

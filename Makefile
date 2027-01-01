@@ -84,7 +84,7 @@ LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 
 CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/lsan.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp src/core/output.cpp src/camera/transform.cpp src/core/view_registry.cpp src/core/view_ops.cpp src/core/action.cpp
 INPUT_CPP_SOURCES ?=
-RENDER_BASE_CPP_SOURCES ?= src/render/shader_library.cpp src/render/capabilities.cpp src/render/matrix.cpp src/render/gles2/quad.cpp src/render/gles2/gl_state.cpp src/render/gles2/renderer.cpp src/render/output_target.cpp
+RENDER_BASE_CPP_SOURCES ?= src/render/shader_library.cpp src/render/capabilities.cpp src/render/matrix.cpp src/render/gles2/quad.cpp src/render/gles2/gl_state.cpp src/render/gles2/renderer.cpp src/render/output_target.cpp src/render/render_scene.cpp
 WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/output.c src/platform/wlroots/renderer.c src/platform/wlroots/render.c src/platform/wlroots/compositor.c src/platform/wlroots/surface.c src/platform/wlroots/xdg_shell.c src/platform/wlroots/layer_shell.c src/platform/wlroots/screencopy.c src/platform/wlroots/cursor.c src/platform/wlroots/seat.c src/platform/wlroots/input.c
 LAYOUT_DWINDLE_CPP_SOURCES ?=
 LAYOUT_CANVAS_CPP_SOURCES ?=
@@ -197,6 +197,9 @@ TEST_SEAT_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter
 TEST_CAMERA_COMMANDS_SOURCE := tests/unit/test_camera_commands.cpp
 TEST_CAMERA_COMMANDS_BIN := $(BUILD_DIR)/tests/test_camera_commands
 TEST_CAMERA_COMMANDS_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_CAMERA_COMMANDS_SOURCE)))
+TEST_RENDER_SCENE_SOURCE := tests/unit/test_render_scene.cpp
+TEST_RENDER_SCENE_BIN := $(BUILD_DIR)/tests/test_render_scene
+TEST_RENDER_SCENE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_RENDER_SCENE_SOURCE)))
 TEST_PROBE_SOURCE := tests/integration/probe_globals.c
 TEST_PROBE_BIN := $(BUILD_DIR)/tests/probe_globals
 TEST_PROBE_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(TEST_PROBE_SOURCE)))
@@ -208,7 +211,7 @@ FAKE_HOST_BIN := $(BUILD_DIR)/tests/fake_host_wayland
 FAKE_HOST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(FAKE_HOST_SOURCE) $(XDG_SHELL_CODE)))
 TEST_EXTRA_UNIT_DEFS := \
 	VIEW_REGISTRY FOCUS WORKSPACE WORKSPACE_OPS VIEW_OPS ZORDER \
-	OUTPUT_WORKSPACE ACTION TYPES VIEW SEAT CAMERA_COMMANDS
+	OUTPUT_WORKSPACE ACTION TYPES VIEW SEAT CAMERA_COMMANDS RENDER_SCENE
 TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_XDG_SHELL_OBJECTS) $(TEST_LAYER_SHELL_OBJECTS) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_OBJECTS),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_OBJECTS),)) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
 TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN) $(TEST_XDG_SHELL_BIN) $(TEST_LAYER_SHELL_BIN) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_BIN),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_BIN),))
 TEST_EXTRA_RUNS := $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),./$(TEST_$(t)_BIN),))

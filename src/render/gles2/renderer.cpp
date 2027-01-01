@@ -16,8 +16,24 @@
 namespace wm::render {
 namespace {
 
-RenderItem view_to_item(const WmTextureView& view, const WmFrameTarget& target) {
-    RenderItem item;
+const RenderWindow* find_window(const RenderScene* scene,
+                                uint64_t surface_id) {
+    if (scene == nullptr || surface_id == 0) {
+        return nullptr;
+    }
+    for (const RenderWindow& window : scene->windows) {
+        if (window.surface_id == surface_id) {
+            return &window;
+        }
+    }
+    return nullptr;
+}
+
+bool view_to_item(const WmTextureView& view, const WmFrameTarget& target,
+                  const RenderScene* scene, RenderItem& item,
+                  bool& scene_window) {
+    item = {};
+    scene_window = false;
     item.surface_id = view.surface_id;
     item.texture = view;
     item.src = {view.src_x, view.src_y, view.src_w, view.src_h};
@@ -36,22 +52,65 @@ RenderItem view_to_item(const WmTextureView& view, const WmFrameTarget& target) 
                          ? static_cast<RenderTransform>(view.transform)
                          : RenderTransform::normal;
     item.z = 0;
-    return item;
+
+    if (const RenderWindow* window = find_window(scene, view.surface_id)) {
+        RenderRect dst{};
+        if (!render_scene_window_rect(*scene, window->world_box, dst)) {
+            return false;
+        }
+        item.dst = dst;
+        item.opacity = window->opacity;
+        item.z = window->z;
+        scene_window = true;
+        item.clip_enabled = true;
+        item.clip.x = std::max(0.0f, item.clip.x);
+        item.clip.y = std::max(0.0f, item.clip.y);
+        item.clip.w = std::min(item.clip.w, static_cast<float>(target.width) -
+                                                item.clip.x);
+        item.clip.h = std::min(item.clip.h, static_cast<float>(target.height) -
+                                                item.clip.y);
+    }
+    return true;
 }
+
+struct SortedItem {
+    RenderItem item;
+    bool scene_window = false;
+};
 
 std::vector<RenderItem> build_items(const WmFrameTarget& target,
                                     const WmTextureView* views,
-                                    std::size_t view_count) {
+                                    std::size_t view_count,
+                                    const RenderScene* scene) {
     std::vector<RenderItem> items;
     if (views == nullptr || view_count == 0) {
         return items;
     }
-    items.reserve(view_count);
+    std::vector<SortedItem> sorted;
+    sorted.reserve(view_count);
     for (std::size_t i = 0; i < view_count; ++i) {
         if (views[i].name == 0) {
             continue;
         }
-        items.push_back(view_to_item(views[i], target));
+        SortedItem entry;
+        if (!view_to_item(views[i], target, scene, entry.item, entry.scene_window)) {
+            continue;
+        }
+        sorted.push_back(entry);
+    }
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const SortedItem& a, const SortedItem& b) {
+                         if (a.scene_window != b.scene_window) {
+                             return a.scene_window;
+                         }
+                         if (!a.scene_window) {
+                             return false;
+                         }
+                         return a.item.z < b.item.z;
+                     });
+    items.reserve(sorted.size());
+    for (const SortedItem& entry : sorted) {
+        items.push_back(entry.item);
     }
     return items;
 }
@@ -336,7 +395,12 @@ bool draw_frame(Renderer* r, const WmFrameTarget* target,
         return false;
     }
 
-    const std::vector<RenderItem> items = build_items(*target, views, view_count);
+    const RenderScene* scene = nullptr;
+    if (auto it = r->scenes.find(target->output); it != r->scenes.end()) {
+        scene = &it->second;
+    }
+    const std::vector<RenderItem> items =
+        build_items(*target, views, view_count, scene);
     Uniforms base_u = query_uniforms(r->shaders.base());
     Uniforms external_u;
     if (r->shaders.has_external()) {
@@ -388,7 +452,16 @@ void renderer_shutdown(Renderer& r) {
     r.quad.destroy();
     r.shaders.destroy();
     r.caps = GlCapabilities{};
+    r.scenes.clear();
     r.ready = false;
+}
+
+void renderer_set_scene(Renderer& r, WmOutputId output, const RenderScene& scene) {
+    r.scenes[output] = scene;
+}
+
+void renderer_clear_scene(Renderer& r, WmOutputId output) {
+    r.scenes.erase(output);
 }
 
 bool renderer_draw_callback(void* user, const WmFrameTarget* target,
