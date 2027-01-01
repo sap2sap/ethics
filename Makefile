@@ -232,6 +232,7 @@ TEST_DEPS = $(TEST_OBJECTS:.o=.d)
 TEST_STAGE5_SCRIPT := tests/integration/test_stage5.sh
 TEST_STAGE6_SCRIPT := tests/integration/test_stage6.sh
 TEST_STAGE10_SCRIPT := $(wildcard tests/integration/test_stage10_gate.sh)
+TEST_STAGE11_SCRIPT := $(wildcard tests/integration/test_stage11_gate.sh)
 
 BIN_TARGET = $(if $(wildcard src/main.cpp),$(if $(strip $(OBJECTS)),$(BIN),),)
 PROBE_TARGET = $(if $(wildcard $(TEST_PROBE_SOURCE)),$(TEST_PROBE_BIN),)
@@ -432,6 +433,9 @@ test: all $(TEST_BINS) $(TEST_PROBE_OUTPUTS_BIN) $(FAKE_HOST_TARGET)
 	$(Q)sh $(TEST_STAGE6_SCRIPT)
 ifneq ($(TEST_STAGE10_SCRIPT),)
 	$(Q)sh $(TEST_STAGE10_SCRIPT)
+endif
+ifneq ($(TEST_STAGE11_SCRIPT),)
+	$(Q)sh $(TEST_STAGE11_SCRIPT)
 endif
 
 clean:
