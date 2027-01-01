@@ -112,13 +112,26 @@ bool parse_workspace_arg(std::string_view token, uint32_t& out) {
     return true;
 }
 
-bool parse_action_into(std::string_view text, ParsedAction& out) {
+bool parse_action_into(std::string_view text, ParsedAction& out, std::string& error) {
     const std::vector<std::string_view> tokens = split_tokens(text);
     if (tokens.empty()) {
+        error = "empty action string";
         return false;
     }
     const std::string_view name = tokens[0];
+    const std::size_t argc = tokens.size() - 1;
     ParsedAction parsed;
+
+    const auto wrong_argc = [&](std::size_t expected) {
+        error = "action '" + std::string(name) + "' expects " + std::to_string(expected) +
+                (expected == 1 ? " argument, got " : " arguments, got ") + std::to_string(argc);
+        return false;
+    };
+    const auto bad_arg = [&](std::size_t index, const char* what) {
+        error = "invalid " + std::string(what) + " '" + std::string(tokens[index]) +
+                "' for action '" + std::string(name) + "'";
+        return false;
+    };
 
     if (name == "spawn") {
         parsed.action = Action::Spawn;
@@ -126,21 +139,22 @@ bool parse_action_into(std::string_view text, ParsedAction& out) {
             parsed.args.argv.emplace_back(tokens[t]);
         }
         if (parsed.args.argv.empty()) {
+            error = "action 'spawn' requires a command";
             return false;
         }
     } else if (name == "exit") {
         if (tokens.size() != 1) {
-            return false;
+            return wrong_argc(0);
         }
         parsed.action = Action::Exit;
     } else if (name == "close") {
         if (tokens.size() != 1) {
-            return false;
+            return wrong_argc(0);
         }
         parsed.action = Action::Close;
     } else if (name == "focus") {
         if (tokens.size() != 2) {
-            return false;
+            return wrong_argc(1);
         }
         if (tokens[1] == "next") {
             parsed.action = Action::FocusNext;
@@ -149,74 +163,80 @@ bool parse_action_into(std::string_view text, ParsedAction& out) {
         } else {
             Direction dir = Direction::None;
             if (!parse_direction(tokens[1], dir)) {
-                return false;
+                return bad_arg(1, "focus target");
             }
             parsed.action = Action::FocusDir;
             parsed.args.dir = dir;
         }
     } else if (name == "swap") {
         if (tokens.size() != 2) {
-            return false;
+            return wrong_argc(1);
         }
         Direction dir = Direction::None;
         if (!parse_direction(tokens[1], dir)) {
-            return false;
+            return bad_arg(1, "direction");
         }
         parsed.action = Action::SwapDir;
         parsed.args.dir = dir;
     } else if (name == "move" || name == "resize") {
         if (tokens.size() != 3) {
-            return false;
+            return wrong_argc(2);
         }
         double dx = 0.0;
         double dy = 0.0;
-        if (!parse_number(tokens[1], dx) || !parse_number(tokens[2], dy)) {
-            return false;
+        if (!parse_number(tokens[1], dx)) {
+            return bad_arg(1, "number");
+        }
+        if (!parse_number(tokens[2], dy)) {
+            return bad_arg(2, "number");
         }
         parsed.action = name == "move" ? Action::Move : Action::Resize;
         parsed.args.dx = dx;
         parsed.args.dy = dy;
     } else if (name == "swap_split") {
         if (tokens.size() != 1) {
-            return false;
+            return wrong_argc(0);
         }
         parsed.action = Action::SwapSplit;
     } else if (name == "workspace" || name == "move_to_workspace") {
         if (tokens.size() != 2) {
-            return false;
+            return wrong_argc(1);
         }
         uint32_t number = 0;
         if (!parse_workspace_arg(tokens[1], number)) {
+            error = "invalid workspace number '" + std::string(tokens[1]) +
+                    "' for action '" + std::string(name) + "' (expected 1.." +
+                    std::to_string(kWorkspaceMax) + ")";
             return false;
         }
         parsed.action = name == "workspace" ? Action::Workspace : Action::MoveToWorkspace;
         parsed.args.workspace = number;
     } else if (name == "layout") {
         if (tokens.size() != 2) {
-            return false;
+            return wrong_argc(1);
         }
         parsed.action = Action::Layout;
         parsed.args.kind = std::string(tokens[1]);
     } else if (name == "toggle_layout") {
         if (tokens.size() != 3) {
-            return false;
+            return wrong_argc(2);
         }
         parsed.action = Action::ToggleLayout;
         parsed.args.kind = std::string(tokens[1]);
         parsed.args.kind2 = std::string(tokens[2]);
     } else if (name == "maximize") {
         if (tokens.size() != 1) {
-            return false;
+            return wrong_argc(0);
         }
         parsed.action = Action::Maximize;
     } else if (name == "toggle_floating") {
         if (tokens.size() != 1) {
-            return false;
+            return wrong_argc(0);
         }
         parsed.action = Action::ToggleFloating;
     } else if (name == "zoom") {
         if (tokens.size() != 2) {
-            return false;
+            return wrong_argc(1);
         }
         if (tokens[1] == "in") {
             parsed.action = Action::Zoom;
@@ -228,19 +248,20 @@ bool parse_action_into(std::string_view text, ParsedAction& out) {
             parsed.action = Action::Zoom;
             parsed.args.zoom = ZoomDir::Reset;
         } else {
-            return false;
+            return bad_arg(1, "zoom direction (expected in|out|reset)");
         }
     } else if (name == "pan") {
         if (tokens.size() != 2) {
-            return false;
+            return wrong_argc(1);
         }
         Direction dir = Direction::None;
         if (!parse_pan_direction(tokens[1], dir)) {
-            return false;
+            return bad_arg(1, "pan direction (expected LEFT|RIGHT|UP|DOWN)");
         }
         parsed.action = Action::Pan;
         parsed.args.dir = dir;
     } else {
+        error = "unknown action '" + std::string(name) + "'";
         return false;
     }
 
@@ -272,8 +293,14 @@ bool has_core(const ActionContext& ctx) {
 } // namespace
 
 bool parse_action(std::string_view text, ParsedAction& out) {
+    std::string error;
+    return parse_action(text, out, error);
+}
+
+bool parse_action(std::string_view text, ParsedAction& out, std::string& error) {
     ParsedAction parsed;
-    if (!parse_action_into(text, parsed)) {
+    error.clear();
+    if (!parse_action_into(text, parsed, error)) {
         out = ParsedAction{};
         return false;
     }

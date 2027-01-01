@@ -57,6 +57,7 @@ struct ParsedAction {
 };
 
 bool parse_action(std::string_view text, ParsedAction& out);
+bool parse_action(std::string_view text, ParsedAction& out, std::string& error);
 
 struct ActionContext {
     OutputRegistry* outputs = nullptr;
