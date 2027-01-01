@@ -468,6 +468,18 @@ bool wlr_bridge_seat_pointer_enter(WlrBridge *bridge, uint64_t surface_id,
 	return true;
 }
 
+bool wlr_bridge_seat_pointer_leave(WlrBridge *bridge) {
+	if (bridge == NULL || bridge->seat == NULL) {
+		return false;
+	}
+	if (bridge->seat->pointer_state.focused_surface == NULL) {
+		return false;
+	}
+	wlr_seat_pointer_clear_focus(bridge->seat);
+	wlr_seat_pointer_notify_frame(bridge->seat);
+	return true;
+}
+
 static bool wm_bridge_seat_pointer_focus_matches(WlrBridge *bridge,
 		uint64_t surface_id) {
 	struct wlr_surface *surface =

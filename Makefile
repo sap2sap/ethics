@@ -82,7 +82,7 @@ CXXFLAGS := -std=c++20 $(WARN_FLAGS) $(DEP_FLAGS) $(MOD_DEFINES) $(SAN_FLAGS) $(
 LDFLAGS := $(SAN_FLAGS)
 LDLIBS := $(PKG_LIBS) $(TOML_LIBS)
 
-CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/lsan.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp src/core/output.cpp src/camera/transform.cpp src/core/view_registry.cpp src/core/view_ops.cpp src/core/hit_test.cpp src/core/action.cpp
+CORE_CPP_SOURCES ?= src/util/log.cpp src/util/log_c.cpp src/util/ansi.cpp src/util/error_lines.cpp src/util/os_release.cpp src/util/xdg_runtime.cpp src/app/lsan.cpp src/app/banner.cpp src/app/lifecycle.cpp src/app/server.cpp src/config/config.cpp src/config/file_read.cpp src/config/parse.cpp src/config/validate.cpp src/config/modules.cpp src/config/load.cpp src/config/active.cpp src/config/watcher.cpp src/config/reload.cpp src/core/output.cpp src/camera/transform.cpp src/core/view_registry.cpp src/core/view_ops.cpp src/core/hit_test.cpp src/core/action.cpp src/core/pointer.cpp
 INPUT_CPP_SOURCES ?=
 RENDER_BASE_CPP_SOURCES ?= src/render/shader_library.cpp src/render/capabilities.cpp src/render/matrix.cpp src/render/gles2/quad.cpp src/render/gles2/gl_state.cpp src/render/gles2/renderer.cpp src/render/output_target.cpp src/render/render_scene.cpp
 WLR_BRIDGE_BASE_C_SOURCES ?= src/platform/wlroots/bridge.c src/platform/wlroots/backend.c src/platform/wlroots/output.c src/platform/wlroots/renderer.c src/platform/wlroots/render.c src/platform/wlroots/compositor.c src/platform/wlroots/surface.c src/platform/wlroots/xdg_shell.c src/platform/wlroots/layer_shell.c src/platform/wlroots/screencopy.c src/platform/wlroots/cursor.c src/platform/wlroots/seat.c src/platform/wlroots/input.c
@@ -197,6 +197,9 @@ TEST_SEAT_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter
 TEST_HIT_TEST_SOURCE := tests/unit/test_hit_test.cpp
 TEST_HIT_TEST_BIN := $(BUILD_DIR)/tests/test_hit_test
 TEST_HIT_TEST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_HIT_TEST_SOURCE)))
+TEST_POINTER_SOURCE := tests/unit/test_pointer.cpp
+TEST_POINTER_BIN := $(BUILD_DIR)/tests/test_pointer
+TEST_POINTER_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_POINTER_SOURCE)))
 TEST_TRANSFORM_SOURCE := tests/unit/test_transform.cpp
 TEST_TRANSFORM_BIN := $(BUILD_DIR)/tests/test_transform
 TEST_TRANSFORM_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(C_SOURCES) $(filter-out src/main.cpp,$(CPP_SOURCES)) $(TEST_TRANSFORM_SOURCE)))
@@ -227,7 +230,7 @@ FAKE_HOST_OBJECTS = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(FAKE_HOST_SOURCE) $
 TEST_EXTRA_UNIT_DEFS := \
 	VIEW_REGISTRY FOCUS WORKSPACE WORKSPACE_OPS VIEW_OPS ZORDER \
 	OUTPUT_WORKSPACE ACTION TYPES VIEW SEAT CAMERA_COMMANDS RENDER_SCENE \
-	TRANSFORM CAMERA CAMERA_OPS TWEEN HIT_TEST
+	TRANSFORM CAMERA CAMERA_OPS TWEEN HIT_TEST POINTER
 TEST_OBJECTS = $(TEST_CONFIG_OBJECTS) $(TEST_BANNER_OBJECTS) $(TEST_SERVER_OBJECTS) $(TEST_OUTPUT_OBJECTS) $(TEST_SURFACE_OBJECTS) $(TEST_XDG_SHELL_OBJECTS) $(TEST_LAYER_SHELL_OBJECTS) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_OBJECTS),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_OBJECTS),)) $(TEST_PROBE_OBJECTS) $(TEST_PROBE_OUTPUTS_OBJECTS) $(if $(wildcard $(FAKE_HOST_SOURCE)),$(FAKE_HOST_OBJECTS),)
 TEST_BINS := $(TEST_CONFIG_BIN) $(TEST_BANNER_BIN) $(TEST_SERVER_BIN) $(TEST_OUTPUT_BIN) $(TEST_SURFACE_BIN) $(TEST_XDG_SHELL_BIN) $(TEST_LAYER_SHELL_BIN) $(if $(wildcard $(TEST_RUN_IN_GL_SOURCE)),$(TEST_RUN_IN_GL_BIN),) $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),$(TEST_$(t)_BIN),))
 TEST_EXTRA_RUNS := $(foreach t,$(TEST_EXTRA_UNIT_DEFS),$(if $(wildcard $(TEST_$(t)_SOURCE)),./$(TEST_$(t)_BIN),))

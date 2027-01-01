@@ -2,11 +2,15 @@
 
 #include "wm/camera/camera_commands.hpp"
 #include "wm/config/active.hpp"
+#include "wm/core/focus.hpp"
+#include "wm/core/hit_test.hpp"
 #include "wm/core/output.hpp"
+#include "wm/core/pointer.hpp"
 #include "wm/core/view.hpp"
 #include "wm/core/view_ops.hpp"
 #include "wm/core/view_registry.hpp"
 #include "wm/core/workspace.hpp"
+#include "wm/core/zorder.hpp"
 #include "wm/platform/wlroots_bridge.h"
 #include "wm/render/output_target.hpp"
 #include "wm/render/render_scene.hpp"
@@ -231,6 +235,132 @@ void sync_activation(ServerState* state, wm::ViewId previous_focused) {
         if (const wm::View* focused =
                 wm::view_registry_find(state->views, current)) {
             configure_view(state, *focused, true);
+        }
+    }
+}
+
+wm::HitTestResult pointer_hit_test(ServerState* state, wm::Vec2 position,
+                                   wm::Workspace** out_workspace) {
+    wm::HitTestResult hit{};
+    if (out_workspace != nullptr) {
+        *out_workspace = nullptr;
+    }
+    if (state == nullptr) {
+        return hit;
+    }
+    const wm::Output* output = pointer_output_at(
+        state, position.x, position.y, wm::output_focused(state->outputs));
+    if (output == nullptr) {
+        return hit;
+    }
+    wm::Workspace* workspace =
+        wm::workspace_pool_get(state->workspaces, output->active_workspace);
+    if (workspace == nullptr) {
+        return hit;
+    }
+    const wm::Vec2 screen{position.x - output->full_area.x,
+                          position.y - output->full_area.y};
+    wm::ZOrder zorder;
+    for (wm::ViewId id : workspace->views) {
+        if (const wm::View* view = wm::view_registry_find(state->views, id)) {
+            wm::zorder_add(zorder, id, view->floating);
+        }
+    }
+    hit = wm::hit_test(state->views, zorder, workspace->camera, screen);
+    if (out_workspace != nullptr) {
+        *out_workspace = workspace;
+    }
+    return hit;
+}
+
+void dispatch_pointer_button(ServerState* state, const WmPointerButtonEvent* event) {
+    if (state == nullptr || event == nullptr || !event->pressed) {
+        return;
+    }
+    const std::shared_ptr<const wm::Config> cfg = wm::config_active();
+    const wm::FollowMouse follow =
+        cfg ? wm::parse_follow_mouse(cfg->input.follow_mouse) : wm::FollowMouse::Normal;
+    if (!wm::pointer_focus_on_click(follow)) {
+        return;
+    }
+    wm::Workspace* hit_workspace = nullptr;
+    const wm::HitTestResult hit =
+        pointer_hit_test(state, wm::Vec2{event->x, event->y}, &hit_workspace);
+    if (!hit.hit || hit_workspace == nullptr) {
+        return;
+    }
+    const wm::ViewId previous = state->seat.focused_view;
+    if (wm::focus_view(*hit_workspace, state->views, state->seat, hit.view_id) &&
+        state->seat.focused_view != previous) {
+        sync_activation(state, previous);
+    }
+}
+
+void dispatch_pointer_motion(ServerState* state, const WmPointerMotionEvent* event) {
+    if (state == nullptr || event == nullptr) {
+        return;
+    }
+    const std::shared_ptr<const wm::Config> cfg = wm::config_active();
+    const wm::FollowMouse follow =
+        cfg ? wm::parse_follow_mouse(cfg->input.follow_mouse) : wm::FollowMouse::Normal;
+    const double sensitivity = cfg ? cfg->input.sensitivity : 1.0;
+
+    const wm::Vec2 raw{event->x, event->y};
+    const wm::Vec2 delta{event->dx, event->dy};
+    wm::Vec2 position = raw;
+    if (delta.x != 0.0 || delta.y != 0.0) {
+        const wm::Vec2 adjusted = wm::pointer_apply_sensitivity(raw, delta, sensitivity);
+        if (adjusted != raw && state->bridge != nullptr &&
+            wlr_bridge_cursor_warp(state->bridge, adjusted.x, adjusted.y)) {
+            position = adjusted;
+        }
+    }
+    track_pointer(state, position.x, position.y);
+
+    if (state->bridge == nullptr) {
+        return;
+    }
+
+    wm::Workspace* hit_workspace = nullptr;
+    const wm::HitTestResult hit = pointer_hit_test(state, position, &hit_workspace);
+
+    const wm::PointerTransition transition =
+        wm::pointer_update_hover(state->seat.pointer_focus, hit);
+    switch (transition.kind) {
+    case wm::PointerTransitionKind::Enter:
+        if (wlr_bridge_seat_pointer_enter(state->bridge, transition.focus.surface_id,
+                                          transition.focus.local.x,
+                                          transition.focus.local.y)) {
+            state->seat.set_pointer_focus(transition.focus.view,
+                                          transition.focus.surface_id,
+                                          transition.focus.local);
+        }
+        break;
+    case wm::PointerTransitionKind::Motion:
+        if (wlr_bridge_seat_pointer_motion(state->bridge,
+                                           transition.focus.surface_id, event->time_msec,
+                                           transition.focus.local.x,
+                                           transition.focus.local.y)) {
+            state->seat.set_pointer_focus(transition.focus.view,
+                                          transition.focus.surface_id,
+                                          transition.focus.local);
+        } else {
+            state->seat.clear_pointer_focus();
+        }
+        break;
+    case wm::PointerTransitionKind::Leave:
+        wlr_bridge_seat_pointer_leave(state->bridge);
+        state->seat.clear_pointer_focus();
+        break;
+    case wm::PointerTransitionKind::None:
+        break;
+    }
+
+    if (hit.hit && hit_workspace != nullptr && wm::pointer_focus_on_hover(follow)) {
+        const wm::ViewId previous = state->seat.focused_view;
+        if (wm::focus_view(*hit_workspace, state->views, state->seat, hit.view_id) &&
+            state->seat.focused_view != previous) {
+            sync_activation(state, previous);
         }
     }
 }
@@ -543,9 +673,7 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
                   static_cast<unsigned long long>(id));
             break;
         }
-        if (state != nullptr) {
-            track_pointer(state, event->x, event->y);
-        }
+        dispatch_pointer_motion(state, event);
         LOG_D("event", "pointer_motion time=%u x=%.2f y=%.2f dx=%.2f dy=%.2f",
               event->time_msec, event->x, event->y, event->dx, event->dy);
         break;
@@ -557,6 +685,7 @@ void server_event_cb(void* userdata, uint32_t type, uint64_t id, const void* pay
                   static_cast<unsigned long long>(id));
             break;
         }
+        dispatch_pointer_button(state, event);
         LOG_D("event", "pointer_button time=%u button=%u pressed=%d x=%.2f y=%.2f",
               event->time_msec, event->button, event->pressed ? 1 : 0,
               event->x, event->y);

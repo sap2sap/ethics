@@ -122,6 +122,7 @@ bool wlr_bridge_output_remove(WlrBridge *bridge, WmOutputId id);
 uint32_t wlr_bridge_output_buffer_age(WlrBridge *bridge, WmOutputId output_id);
 bool wlr_bridge_output_cursor_view(WlrBridge *bridge, WmOutputId output_id, WmCursorView *view);
 bool wlr_bridge_seat_pointer_enter(WlrBridge *bridge, uint64_t surface_id, double sx, double sy);
+bool wlr_bridge_seat_pointer_leave(WlrBridge *bridge);
 bool wlr_bridge_seat_pointer_motion(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, double sx, double sy);
 bool wlr_bridge_seat_pointer_button(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, uint32_t button, bool pressed);
 bool wlr_bridge_seat_pointer_axis(WlrBridge *bridge, uint64_t surface_id, uint32_t time_msec, uint32_t axis, double value);
